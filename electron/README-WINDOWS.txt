@@ -1,18 +1,23 @@
-AuraRuta para Windows (.exe)
-=============================
+AuraRuta v2.0.1 para Windows (.exe)
+====================================
 
-Este paquete contiene el contenedor de escritorio Electron oficial de AuraRuta
-listo para generar dos ejecutables de Windows x64:
+Este paquete contiene el contenedor de escritorio Electron oficial de AuraRuta v2.0.1
+listo para generar dos ejecutables de Windows 10/11 x64:
 
 1. AuraRuta-Setup.exe     -> Instalador clásico (permite elegir carpeta, crea acceso directo en Escritorio y Menú Inicio).
 2. AuraRuta-Portable.exe  -> Versión portable (no requiere instalación, se abre con doble clic).
+
+Compatibilidad técnica incluida (v2.0.1):
+- Pantallas 1080p, 1440p, 4K y ultrawide con escalado DPI nítido y ventana adaptable (F11 pantalla completa).
+- Aceleración gráfica WebGL / Direct3D 11 para GPUs modernas dedicadas e integradas y altas tasas de refresco.
+- Soporte para pantallas táctiles, varios monitores, audio inmediato y recuperación automática ante reinicios del controlador gráfico.
 
 Cómo se compila automáticamente en GitHub:
 - Al sincronizar el proyecto con GitHub (rama main o master), se ejecuta el flujo
   .github/workflows/build-exe.yml en un servidor Windows (windows-latest).
 - Cuando termina (~3 a 5 minutos), ambos .exe quedan publicados en:
-  * GitHub -> Pestaña "Releases" (etiqueta windows-latest)
-  * GitHub -> Pestaña "Actions" -> "Compilar AuraRuta Windows (.exe)" -> Artifacts
+  * GitHub -> Pestaña "Releases" (etiqueta windows-latest, AuraRuta Windows v2.0.1)
+  * GitHub -> Pestaña "Actions" -> "Compilar AuraRuta Windows (.exe)" -> Artifacts (AuraRuta-Windows-EXE-v2.0.1)
 
 Compilar manualmente en tu PC (opcional):
 1. Instala Node.js 20 o 22.

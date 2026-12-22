@@ -1,9 +1,23 @@
 'use strict';
 
-const { app, BrowserWindow, session, shell, dialog } = require('electron');
+const { app, BrowserWindow, session, shell, dialog, screen } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+
+// Modern Windows 10/11 compatibility: 1080p/1440p/4K DPI scaling, touchscreens,
+// high-refresh-rate displays, next-gen discrete/integrated GPUs (D3D11/ANGLE), and instant audio.
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('use-angle', 'd3d11');
+  app.commandLine.appendSwitch('high-dpi-support', '1');
+}
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-webgl');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('enable-smooth-scrolling');
+app.commandLine.appendSwitch('touch-events', 'enabled');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -145,15 +159,32 @@ function configurePermissions(allowedOrigin) {
   });
 }
 
+function computeAdaptiveWindowSize() {
+  try {
+    const { width: workW, height: workH } = screen.getPrimaryDisplay().workAreaSize;
+    // Adapts smoothly from 1080p up to 1440p, 4K, and ultrawide monitors
+    const targetW = Math.min(Math.max(Math.round(workW * 0.8), 1120), Math.min(1680, workW));
+    const targetH = Math.min(Math.max(Math.round(workH * 0.84), 700), Math.min(1040, workH));
+    return {
+      width: Math.min(targetW, workW),
+      height: Math.min(targetH, workH),
+    };
+  } catch {
+    return { width: 1280, height: 800 };
+  }
+}
+
 function createMainWindow(startUrl) {
   const iconPath = path.join(__dirname, 'icon.ico');
+  const { width, height } = computeAdaptiveWindowSize();
 
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width,
+    height,
     minWidth: 900,
     minHeight: 600,
-    title: 'AuraRuta — Navegación GPS y Tráfico en Tiempo Real',
+    center: true,
+    title: 'AuraRuta v2.0.1 — Navegación GPS y Tráfico en Tiempo Real',
     backgroundColor: '#0b1220',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
@@ -168,6 +199,29 @@ function createMainWindow(startUrl) {
   });
 
   win.removeMenu();
+
+  // Keyboard support for F11 fullscreen and Escape exit (useful on 1440p/4K & ultrawide displays)
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'F11') {
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    } else if (input.key === 'Escape' && win.isFullScreen()) {
+      win.setFullScreen(false);
+    }
+  });
+
+  // Recover smoothly if the renderer crashes (e.g., after a GPU driver reset)
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.warn('Renderer process gone:', details?.reason);
+    if (!win.isDestroyed() && details?.reason !== 'clean-exit') {
+      setTimeout(() => {
+        if (!win.isDestroyed()) {
+          win.loadURL(startUrl).catch(() => {});
+        }
+      }, 400);
+    }
+  });
 
   win.once('ready-to-show', () => {
     win.show();
