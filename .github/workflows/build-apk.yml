@@ -1,0 +1,250 @@
+name: Compilar AuraRuta APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Preparar archivos web compilados (dist/)
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+        run: |
+          set -e
+          rm -rf build-www
+          mkdir -p build-www
+
+          if [ -n "$VITE_GOOGLE_MAPS_API_KEY" ]; then
+            echo "Compilando desde código fuente con VITE_GOOGLE_MAPS_API_KEY de Secrets..."
+            npm install --legacy-peer-deps
+            npm run build
+            cp -r dist/* build-www/
+          elif [ -f "public/auraruta-apk.zip" ]; then
+            echo "Usando el paquete compilado public/auraruta-apk.zip..."
+            unzip -q -o public/auraruta-apk.zip -d build-www/
+          else
+            echo "Compilando desde código fuente..."
+            npm install --legacy-peer-deps
+            npm run build
+            cp -r dist/* build-www/
+          fi
+
+          rm -f build-www/auraruta-apk.zip
+          test -f build-www/index.html
+          echo "Contenido listo en build-www/:"
+          ls -la build-www/
+
+      - name: Crear proyecto Android con Capacitor
+        run: |
+          set -e
+          rm -rf /tmp/cap-app
+          mkdir -p /tmp/cap-app/www
+          cp -r build-www/* /tmp/cap-app/www/
+
+          cd /tmp/cap-app
+          npm init -y > /dev/null 2>&1
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+          cat <<'EOF' > capacitor.config.json
+          {
+            "appId": "com.auraruta.app",
+            "appName": "AuraRuta",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https",
+              "cleartext": false
+            },
+            "android": {
+              "allowMixedContent": false
+            }
+          }
+          EOF
+
+          npx cap add android
+          npx cap sync android
+
+      - name: Configurar permisos de GPS, micrófono e íconos AuraRuta
+        run: |
+          set -e
+          MANIFEST="/tmp/cap-app/android/app/src/main/AndroidManifest.xml"
+          python3 - "$MANIFEST" <<'PYEOF'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          manifest_path = sys.argv[1]
+          ANDROID_NS = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', ANDROID_NS)
+
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+          name_attr = f'{{{ANDROID_NS}}}name'
+          req_attr = f'{{{ANDROID_NS}}}required'
+
+          existing_perms = {
+              el.attrib.get(name_attr)
+              for el in root.findall('uses-permission')
+          }
+          needed_perms = [
+              'android.permission.INTERNET',
+              'android.permission.ACCESS_FINE_LOCATION',
+              'android.permission.ACCESS_COARSE_LOCATION',
+              'android.permission.RECORD_AUDIO',
+              'android.permission.MODIFY_AUDIO_SETTINGS',
+          ]
+          for perm in needed_perms:
+              if perm not in existing_perms:
+                  el = ET.Element('uses-permission', {name_attr: perm})
+                  root.insert(0, el)
+
+          existing_features = {
+              el.attrib.get(name_attr)
+              for el in root.findall('uses-feature')
+          }
+          if 'android.hardware.location.gps' not in existing_features:
+              el = ET.Element('uses-feature', {
+                  name_attr: 'android.hardware.location.gps',
+                  req_attr: 'false',
+              })
+              root.insert(0, el)
+
+          tree.write(manifest_path, encoding='utf-8', xml_declaration=True)
+          print('AndroidManifest.xml actualizado correctamente.')
+          PYEOF
+
+          if [ -f "public/icons/icon-512.png" ]; then
+            python3 -m pip install -q pillow || true
+            python3 - <<'PYEOF'
+          import os
+          try:
+              from PIL import Image
+          except ImportError:
+              print('Pillow no disponible, se conservan los íconos por defecto.')
+              raise SystemExit(0)
+
+          res_dir = '/tmp/cap-app/android/app/src/main/res'
+          src_any = Image.open('public/icons/icon-512.png').convert('RGBA')
+          mask_path = 'public/icons/icon-maskable-512.png'
+          src_mask = Image.open(mask_path).convert('RGBA') if os.path.exists(mask_path) else src_any
+
+          densities = {
+              'mipmap-mdpi': 48,
+              'mipmap-hdpi': 72,
+              'mipmap-xhdpi': 96,
+              'mipmap-xxhdpi': 144,
+              'mipmap-xxxhdpi': 192,
+          }
+          fg_densities = {
+              'mipmap-mdpi': 108,
+              'mipmap-hdpi': 162,
+              'mipmap-xhdpi': 216,
+              'mipmap-xxhdpi': 324,
+              'mipmap-xxxhdpi': 432,
+          }
+          for folder, sz in densities.items():
+              d = os.path.join(res_dir, folder)
+              if os.path.isdir(d):
+                  icon = src_any.resize((sz, sz), Image.LANCZOS)
+                  icon.save(os.path.join(d, 'ic_launcher.png'))
+                  icon.save(os.path.join(d, 'ic_launcher_round.png'))
+
+          for folder, sz in fg_densities.items():
+              d = os.path.join(res_dir, folder)
+              if os.path.isdir(d):
+                  fg = src_mask.resize((sz, sz), Image.LANCZOS)
+                  fg.save(os.path.join(d, 'ic_launcher_foreground.png'))
+
+          bg_xml = os.path.join(res_dir, 'values', 'ic_launcher_background.xml')
+          if os.path.exists(bg_xml):
+              with open(bg_xml, 'w', encoding='utf-8') as f:
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0A5FD6</color>\n</resources>\n')
+          print('Íconos de AuraRuta aplicados al APK.')
+          PYEOF
+          fi
+
+      - name: Compilar APK de Android (Gradle)
+        run: |
+          set -e
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=$SDK_DIR" > /tmp/cap-app/android/local.properties
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+          cd /tmp/cap-app/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/AuraRuta.apk"
+          ls -lh "$GITHUB_WORKSPACE/AuraRuta.apk"
+
+      - name: Subir APK como Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraRuta-APK
+          path: AuraRuta.apk
+          retention-days: 90
+
+      - name: Publicar APK en GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: AuraRuta Android v1.0.${{ github.run_number }}
+          body: |
+            Instalador APK de **AuraRuta** compilado automáticamente para Android.
+
+            Descarga **AuraRuta.apk**, ábrelo en tu teléfono y acepta permitir instalación de apps desconocidas si Android lo solicita.
+          files: AuraRuta.apk
+          make_latest: true
+
+      - name: Agregar enlace directo de descarga al README
+        run: |
+          set -e
+          APK_URL="https://github.com/${{ github.repository }}/releases/latest/download/AuraRuta.apk"
+          RELEASES_URL="https://github.com/${{ github.repository }}/releases/latest"
+          if [ -f "README.md" ] && ! grep -q "$APK_URL" README.md; then
+            python3 - "$APK_URL" "$RELEASES_URL" <<'PYEOF'
+          import sys
+          apk_url, rel_url = sys.argv[1], sys.argv[2]
+          with open('README.md', 'r', encoding='utf-8') as f:
+              content = f.read()
+          block = (
+              f'### ⬇️ Descarga directa\n\n'
+              f'- **[Descargar AuraRuta.apk (Última versión)]({apk_url})**\n'
+              f'- [Ver todos los Releases]({rel_url})\n'
+          )
+          if '<!-- AURARUTA_APK_LINK -->' in content:
+              content = content.replace('<!-- AURARUTA_APK_LINK -->', block)
+          else:
+              content = content.rstrip() + '\n\n' + block
+          with open('README.md', 'w', encoding='utf-8') as f:
+              f.write(content)
+          PYEOF
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "docs: agregar enlace directo de descarga de AuraRuta.apk [skip ci]" || true
+            git push origin HEAD || true
+          fi
+
