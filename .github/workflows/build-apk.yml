@@ -110,6 +110,7 @@ jobs:
           }
           needed_perms = [
               'android.permission.INTERNET',
+              'android.permission.ACCESS_NETWORK_STATE',
               'android.permission.ACCESS_FINE_LOCATION',
               'android.permission.ACCESS_COARSE_LOCATION',
               'android.permission.RECORD_AUDIO',
@@ -120,19 +121,75 @@ jobs:
                   el = ET.Element('uses-permission', {name_attr: perm})
                   root.insert(0, el)
 
+          # Mark hardware features optional so phones, foldables and Wi-Fi tablets can all install cleanly
           existing_features = {
               el.attrib.get(name_attr)
               for el in root.findall('uses-feature')
           }
-          if 'android.hardware.location.gps' not in existing_features:
-              el = ET.Element('uses-feature', {
-                  name_attr: 'android.hardware.location.gps',
-                  req_attr: 'false',
+          optional_features = [
+              'android.hardware.location.gps',
+              'android.hardware.location.network',
+              'android.hardware.location',
+              'android.hardware.microphone',
+              'android.hardware.telephony',
+          ]
+          for feat in optional_features:
+              if feat not in existing_features:
+                  el = ET.Element('uses-feature', {
+                      name_attr: feat,
+                      req_attr: 'false',
+                  })
+                  root.insert(0, el)
+
+          # Support phones, ultra-wide displays, foldables, and tablets of all densities
+          if root.find('supports-screens') is None:
+              screens = ET.Element('supports-screens', {
+                  f'{{{ANDROID_NS}}}smallScreens': 'true',
+                  f'{{{ANDROID_NS}}}normalScreens': 'true',
+                  f'{{{ANDROID_NS}}}largeScreens': 'true',
+                  f'{{{ANDROID_NS}}}xlargeScreens': 'true',
+                  f'{{{ANDROID_NS}}}anyDensity': 'true',
+                  f'{{{ANDROID_NS}}}resizeable': 'true',
               })
-              root.insert(0, el)
+              root.insert(0, screens)
+
+          # Android 11-16 package visibility so TextToSpeech & SpeechRecognition engines are visible
+          queries = root.find('queries')
+          if queries is None:
+              queries = ET.Element('queries')
+              root.insert(0, queries)
+          existing_actions = {
+              act.attrib.get(name_attr)
+              for intent in queries.findall('intent')
+              for act in intent.findall('action')
+          }
+          for action_name in (
+              'android.intent.action.TTS_SERVICE',
+              'android.speech.RecognitionService',
+          ):
+              if action_name not in existing_actions:
+                  intent_el = ET.SubElement(queries, 'intent')
+                  ET.SubElement(intent_el, 'action', {name_attr: action_name})
+
+          # Enable multi-window / foldable continuity / 120Hz hardware acceleration
+          app_el = root.find('application')
+          if app_el is not None:
+              app_el.set(f'{{{ANDROID_NS}}}resizeableActivity', 'true')
+              app_el.set(f'{{{ANDROID_NS}}}hardwareAccelerated', 'true')
+              app_el.set(f'{{{ANDROID_NS}}}usesCleartextTraffic', 'false')
+              for act in app_el.findall('activity'):
+                  act_name = act.attrib.get(name_attr, '')
+                  if 'MainActivity' in act_name:
+                      act.set(f'{{{ANDROID_NS}}}screenOrientation', 'unspecified')
+                      act.set(f'{{{ANDROID_NS}}}resizeableActivity', 'true')
+                      act.set(f'{{{ANDROID_NS}}}windowSoftInputMode', 'adjustResize')
+                      act.set(
+                          f'{{{ANDROID_NS}}}configChanges',
+                          'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density',
+                      )
 
           tree.write(manifest_path, encoding='utf-8', xml_declaration=True)
-          print('AndroidManifest.xml actualizado correctamente.')
+          print('AndroidManifest.xml actualizado correctamente para todos los dispositivos Android modernos.')
           PYEOF
 
           # Configurar versión oficial v2.0.1 en Android Gradle
@@ -159,8 +216,10 @@ jobs:
           import android.content.pm.PackageManager;
           import android.media.AudioAttributes;
           import android.media.AudioManager;
+          import android.os.Build;
           import android.os.Bundle;
           import android.speech.tts.TextToSpeech;
+          import android.view.WindowManager;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
@@ -180,6 +239,16 @@ jobs:
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
                   setVolumeControlStream(AudioManager.STREAM_MUSIC);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      try {
+                          WindowManager.LayoutParams lp = getWindow().getAttributes();
+                          lp.layoutInDisplayCutoutMode =
+                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                          getWindow().setAttributes(lp);
+                      } catch (Throwable ignored) {
+                      }
+                  }
 
                   try {
                       tts = new TextToSpeech(this, this);
