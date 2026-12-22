@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+electron/node_modules/
+electron/release/
+electron/www/

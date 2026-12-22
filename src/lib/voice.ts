@@ -40,6 +40,12 @@ export interface VoiceStateEvent {
   energy: number; // 0..1 emphasis
 }
 
+interface NativeAndroidTTSBridge {
+  speak?: (text: string, volume: number, rate: number, pitch: number) => void;
+  stop?: () => void;
+  isReady?: () => boolean;
+}
+
 type VoiceListener = (event: VoiceStateEvent) => void;
 
 const listeners = new Set<VoiceListener>();
@@ -51,6 +57,79 @@ let safetyTimer: number | null = null;
 let keepAliveTimer: number | null = null;
 let boundaryReceived = false;
 let activeUtteranceId = 0;
+let sharedAudioCtx: AudioContext | null = null;
+
+function getNativeAndroidTTS(): NativeAndroidTTSBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { AuraRutaTTS?: NativeAndroidTTSBridge }).AuraRutaTTS;
+  return bridge && typeof bridge.speak === 'function' ? bridge : null;
+}
+
+function getOrCreateAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  if (!sharedAudioCtx) {
+    try {
+      sharedAudioCtx = new Ctor();
+    } catch {
+      return null;
+    }
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Play a crisp, pleasant navigation confirmation chime using Web Audio API.
+ * Guarantees instant audible feedback on Android APK, iOS Safari, and Desktop
+ * even if a device takes a moment to initialize TTS voices.
+ */
+export function playNavChime(
+  kind: 'start' | 'turn' | 'alert' = 'start',
+  volume = 0.8,
+  muted = false
+): void {
+  if (muted || volume <= 0.01) return;
+  try {
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const gainLevel = Math.min(0.22, Math.max(0.03, volume * 0.16));
+
+    const playTone = (freq: number, startOffset: number, dur: number, type: OscillatorType) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(gainLevel, now + startOffset + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.03);
+    };
+
+    if (kind === 'start') {
+      // Friendly ascending 2-note chime (C5 -> G5)
+      playTone(523.25, 0, 0.16, 'sine');
+      playTone(783.99, 0.12, 0.24, 'sine');
+    } else if (kind === 'alert') {
+      playTone(698.46, 0, 0.12, 'triangle');
+      playTone(880.0, 0.13, 0.14, 'triangle');
+    } else {
+      playTone(659.25, 0, 0.13, 'sine');
+    }
+  } catch {
+    // Never block navigation if audio context is unavailable
+  }
+}
 
 function emit(event: VoiceStateEvent): void {
   listeners.forEach((fn) => fn(event));
@@ -100,7 +179,19 @@ function charToViseme(ch: string): VisemeShape {
   if (c === 'm' || c === 'b' || c === 'p') return 'mbp';
   if (c === 'f' || c === 'v') return 'fv';
   if (c === 'l' || c === 'r') return 'l';
-  if (c === 's' || c === 'z' || c === 'c' || c === 't' || c === 'd' || c === 'n' || c === 'j' || c === 'g' || c === 'k' || c === 'q' || c === 'x') {
+  if (
+    c === 's' ||
+    c === 'z' ||
+    c === 'c' ||
+    c === 't' ||
+    c === 'd' ||
+    c === 'n' ||
+    c === 'j' ||
+    c === 'g' ||
+    c === 'k' ||
+    c === 'q' ||
+    c === 'x'
+  ) {
     return 'teeth';
   }
   return 'rest';
@@ -113,7 +204,6 @@ function buildWordVisemes(word: string): VisemeShape[] {
   for (let i = 0; i < cleaned.length; i++) {
     const shape = charToViseme(cleaned[i]);
     if (shape === 'rest') continue;
-    // Compress repeated identical shapes slightly for natural Spanish cadence
     if (seq[seq.length - 1] !== shape) {
       seq.push(shape);
     }
@@ -121,10 +211,14 @@ function buildWordVisemes(word: string): VisemeShape[] {
   return seq.length > 0 ? seq : ['rest'];
 }
 
-function scheduleWordVisemes(utteranceId: number, fullText: string, word: string, rate: number): void {
+function scheduleWordVisemes(
+  utteranceId: number,
+  fullText: string,
+  word: string,
+  rate: number
+): void {
   if (utteranceId !== activeUtteranceId || !isCurrentlySpeaking) return;
   const shapes = buildWordVisemes(word);
-  // Spanish speech averages ~50-85 ms per phoneme at normal rate
   const msPerShape = Math.max(52, Math.min(115, Math.round(78 / Math.max(0.75, rate))));
   const hasEmphasis = /[!¡]|polic|radar|atenci|peligr|cuidado|cerrad|accident/i.test(word);
 
@@ -143,7 +237,6 @@ function scheduleWordVisemes(utteranceId: number, fullText: string, word: string
     phonemeTimers.push(t);
   });
 
-  // Gentle rest return right after word finishes
   const restT = window.setTimeout(() => {
     if (utteranceId !== activeUtteranceId || !isCurrentlySpeaking) return;
     emit({
@@ -197,7 +290,6 @@ function pickSpanishVoice(): SpeechSynthesisVoice | undefined {
   const esVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('es'));
   if (esVoices.length === 0) return undefined;
 
-  // Prefer natural/female Spanish voices when available
   const preferredNames = /monica|paulina|lucia|sofia|sabina|helena|elena|camila|mia|paloma|google español/i;
   return (
     esVoices.find((v) => preferredNames.test(v.name)) ||
@@ -241,13 +333,64 @@ export function speakNavigation(
     return;
   }
 
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  if (typeof window === 'undefined') return;
+
+  const clampedVolume = Math.min(1, Math.max(0, volume));
+  const rate = 1.02;
+
+  // 1. Primary inside Android APK: Native Android TextToSpeech JS bridge (always audible!)
+  const nativeTts = getNativeAndroidTTS();
+  if (nativeTts) {
+    clearTimers();
+    const utteranceId = ++activeUtteranceId;
+    currentText = cleanText;
+    boundaryReceived = false;
+    isCurrentlySpeaking = true;
+
+    emit({
+      speaking: true,
+      text: cleanText,
+      activeWord: '',
+      viseme: VISEME_MAP.rest,
+      energy: 0.55,
+    });
+
+    try {
+      if (priority) {
+        nativeTts.stop?.();
+      }
+      nativeTts.speak?.(cleanText, clampedVolume, rate, 1.02);
+    } catch {
+      // Fall through to visual lip-sync timing
+    }
+
+    scheduleFallbackSequence(utteranceId, cleanText, rate);
+    const estMs = Math.max(2400, cleanText.length * 85 + 900);
+    safetyTimer = window.setTimeout(() => finishSpeech(utteranceId), estMs);
+    return;
+  }
+
+  // 2. Web browsers & Electron desktop: Web Speech API
+  const hasSpeechSynthesis = Boolean(
+    (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+  );
+  if (!hasSpeechSynthesis) {
+    clearTimers();
+    const utteranceId = ++activeUtteranceId;
+    currentText = cleanText;
+    boundaryReceived = false;
+    isCurrentlySpeaking = true;
+    emit({ speaking: true, text: cleanText, activeWord: '', viseme: VISEME_MAP.rest, energy: 0.45 });
+    scheduleFallbackSequence(utteranceId, cleanText, 1.0);
+    const estMs = Math.max(2400, cleanText.length * 88 + 900);
+    safetyTimer = window.setTimeout(() => finishSpeech(utteranceId), estMs);
     return;
   }
 
   try {
     const synth = window.speechSynthesis;
-    if (priority || synth.speaking) {
+    // Only cancel when actually speaking/queued (cancelling while idle drops first utterance on Android Chrome)
+    if (priority && (synth.speaking || synth.pending)) {
       synth.cancel();
     }
 
@@ -257,10 +400,9 @@ export function speakNavigation(
     boundaryReceived = false;
     isCurrentlySpeaking = true;
 
-    const rate = 1.02;
     const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.lang = 'es-ES';
-    utterance.volume = Math.min(1, Math.max(0, volume));
+    utterance.lang = 'es-MX';
+    utterance.volume = clampedVolume;
     utterance.rate = rate;
     utterance.pitch = 1.04;
 
@@ -270,20 +412,25 @@ export function speakNavigation(
       utterance.lang = spanishVoice.lang;
     }
 
-    // Immediate opening event so subtitle & posture animate right away
     emit({
       speaking: true,
       text: cleanText,
       activeWord: '',
       viseme: VISEME_MAP.rest,
-      energy: 0.35,
+      energy: 0.42,
     });
+
+    const fbTimer = window.setTimeout(() => {
+      if (!boundaryReceived && utteranceId === activeUtteranceId && isCurrentlySpeaking) {
+        scheduleFallbackSequence(utteranceId, cleanText, rate);
+      }
+    }, 140);
+    phonemeTimers.push(fbTimer);
 
     utterance.onstart = () => {
       if (utteranceId !== activeUtteranceId) return;
       isCurrentlySpeaking = true;
 
-      // Chrome long-speech pause guard
       if (keepAliveTimer !== null) window.clearInterval(keepAliveTimer);
       keepAliveTimer = window.setInterval(() => {
         if (!synth.speaking) {
@@ -297,14 +444,6 @@ export function speakNavigation(
           // ignore
         }
       }, 10000);
-
-      // If browser doesn't emit onboundary within 180ms, run synchronized syllable fallback
-      const fbTimer = window.setTimeout(() => {
-        if (!boundaryReceived && utteranceId === activeUtteranceId && isCurrentlySpeaking) {
-          scheduleFallbackSequence(utteranceId, cleanText, rate);
-        }
-      }, 180);
-      phonemeTimers.push(fbTimer);
     };
 
     utterance.onboundary = (event) => {
@@ -315,17 +454,23 @@ export function speakNavigation(
       const remaining = cleanText.slice(start);
       const match = remaining.match(/^[\wáéíóúÁÉÍÓÚñÑüÜ]+/);
       const word = match ? match[0] : remaining.slice(0, event.charLength || 5);
-      // Clear pending fallback timers so real boundaries drive the mouth precisely
       phonemeTimers.forEach((t) => window.clearTimeout(t));
       phonemeTimers = [];
       scheduleWordVisemes(utteranceId, cleanText, word, rate);
     };
 
     utterance.onend = () => finishSpeech(utteranceId);
-    utterance.onerror = () => finishSpeech(utteranceId);
+    utterance.onerror = () => {
+      if (!boundaryReceived && utteranceId === activeUtteranceId && isCurrentlySpeaking) {
+        const estMs = Math.max(2200, Math.min(9000, cleanText.length * 78 + 700));
+        if (safetyTimer !== null) window.clearTimeout(safetyTimer);
+        safetyTimer = window.setTimeout(() => finishSpeech(utteranceId), estMs);
+      } else {
+        finishSpeech(utteranceId);
+      }
+    };
 
-    // Safety cap timeout in case browser drops onend event (stored separately from viseme timers)
-    const maxMs = Math.max(4500, cleanText.length * 145 + 3000);
+    const maxMs = Math.max(3800, cleanText.length * 115 + 2200);
     safetyTimer = window.setTimeout(() => finishSpeech(utteranceId), maxMs);
 
     synth.speak(utterance);
@@ -335,15 +480,28 @@ export function speakNavigation(
   }
 }
 
-export function replayLastSpoken(volume: number, muted: boolean): void {
-  if (!lastSpokenText) return;
-  speakNavigation(lastSpokenText, volume, muted, true);
+export function replayLastSpoken(
+  volume: number,
+  muted: boolean,
+  fallbackText?: string
+): void {
+  const phrase = lastSpokenText || fallbackText?.trim() || '';
+  if (!phrase) return;
+  speakNavigation(phrase, volume, muted, true);
 }
 
 export function stopSpeaking(): void {
   activeUtteranceId++;
   isCurrentlySpeaking = false;
   clearTimers();
+  const nativeTts = getNativeAndroidTTS();
+  if (nativeTts) {
+    try {
+      nativeTts.stop?.();
+    } catch {
+      // ignore
+    }
+  }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();

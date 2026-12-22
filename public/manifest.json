@@ -2,6 +2,7 @@
   "id": "./",
   "name": "AuraRuta — Navegación GPS y Tráfico",
   "short_name": "AuraRuta",
+  "version": "2.0.1",
   "description": "Navegación GPS en tiempo real con Liquid Glass, tráfico en vivo, alertas comunitarias, asistente de voz y rutas inteligentes.",
   "lang": "es",
   "start_url": "./index.html",

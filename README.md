@@ -1,6 +1,6 @@
-# AuraRuta — Navegación GPS y Tráfico en Tiempo Real
+# AuraRuta v2.0.1 — Navegación GPS y Tráfico en Tiempo Real
 
-Aplicación de navegación GPS estilo **Liquid Glass** con mapas y tráfico en vivo, alertas comunitarias (policías, radares, accidentes, peligros y más), asistente con voz y movimiento facial (**Sofía**), velocímetro, favoritos e historial, modo día/noche automático y Modo Navideño opcional.
+**Versión actual: `v2.0.1`** — Incluye voz nativa real de Android (`TextToSpeech`), tonos de confirmación de inicio y alertas, inicio de ruta corregido con motor de respaldo de Google Maps, búsqueda real de rutas alternas por distintos lados y empaquetado listo para Android (APK) y Windows (`.exe`).
 
 ## 📲 Descargar e instalar AuraRuta en Android (APK)
 
@@ -16,7 +16,19 @@ Aplicación de navegación GPS estilo **Liquid Glass** con mapas y tráfico en v
 - [Ver todos los Releases](https://github.com/juandiegoalfaro21-wq/AuraRuta/releases/latest)
 
 
-## Permisos incluidos en el APK
+## 💻 Descargar e instalar AuraRuta en Windows (.exe)
+
+1. Abre la sección **Releases** (`windows-latest`) o **Actions → Compilar AuraRuta Windows (.exe)** de este repositorio.
+2. Elige la versión que prefieras:
+   - **`AuraRuta-Setup.exe`** — Instalador clásico (elige carpeta, crea acceso directo en Escritorio y Menú Inicio).
+   - **`AuraRuta-Portable.exe`** — Versión portable (no requiere instalación; se abre con doble clic).
+3. Si Windows SmartScreen muestra un aviso porque no está firmado digitalmente, pulsa **«Más información» → «Ejecutar de todas formas»**.
+
+> Ambos archivos `.exe` se compilan automáticamente con **Electron** cada vez que se suben cambios a la rama `main` mediante **GitHub Actions** (`.github/workflows/build-exe.yml`).
+
+<!-- AURARUTA_EXE_LINK -->
+
+## Permisos incluidos
 - **Internet:** mapas reales, tráfico en vivo, cálculo de rutas y alertas comunitarias.
 - **Ubicación (GPS):** detección real en tiempo real y guardado permanente.
 - **Micrófono y audio:** dictado y guía por voz con el asistente Sofía.

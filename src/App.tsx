@@ -17,6 +17,7 @@ import {
   Menu,
   Navigation,
   Plus,
+  Route as RouteIcon,
   ShieldCheck,
   Sparkles,
   Volume2,
@@ -33,13 +34,21 @@ import { ManeuverBanner } from './components/ManeuverBanner';
 import { ReportDetailCard } from './components/ReportDetailCard';
 import { ReportGlyph, VehicleGlyph } from './components/ReportIcon';
 import { ReportSheet } from './components/ReportSheet';
-import { RouteController } from './components/RouteController';
+import { RouteController, type VoiceSearchRequest } from './components/RouteController';
 import { SearchBar, type SelectedDestination } from './components/SearchBar';
 import { SpeedometerWidget } from './components/SpeedometerWidget';
 import { useFirestoreData } from './hooks/useFirestoreData';
 import { useGeolocation } from './hooks/useGeolocation';
 import { signInWithGoogle, signOutUser } from './lib/firebase';
-import { speakNavigation, stopSpeaking } from './lib/voice';
+import {
+  countReportsAlongRoute,
+  formatRouteSwitchSpeech,
+  parseRouteChangeIntent,
+  pickBestAlternativeRoute,
+  routeSignature,
+  type RouteChangeIntent,
+} from './lib/routeScorer';
+import { playNavChime, speakNavigation, stopSpeaking } from './lib/voice';
 import {
   ALL_REPORT_TYPES,
   REPORT_CATALOG,
@@ -169,6 +178,7 @@ export default function App() {
   const [followGps, setFollowGps] = useState(true);
   const [recenterSignal, setRecenterSignal] = useState(0);
   const [routeRefreshToken, setRouteRefreshToken] = useState(0);
+  const [voiceSearchRequest, setVoiceSearchRequest] = useState<VoiceSearchRequest | null>(null);
   const [mapCenter, setMapCenter] = useState<LatLngPoint>(FALLBACK_CENTER);
 
   // Real GPS tracking
@@ -210,6 +220,16 @@ export default function App() {
   const announcedReportIdsRef = useRef<Record<string, boolean>>({});
   const announcedStepIndexRef = useRef<number>(-1);
   const toastTimerRef = useRef<number | null>(null);
+  const voiceSearchCounterRef = useRef(0);
+  const rejectedRouteSignaturesRef = useRef<Set<string>>(new Set());
+  const detourGroupRef = useRef<1 | 2>(1);
+  const pendingVoiceRerouteRef = useRef<{
+    intent: RouteChangeIntent;
+    excludeSignature: string;
+    excludeIndex: number;
+    currentAvoidHits: number;
+    attempt: 1 | 2;
+  } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -352,6 +372,7 @@ export default function App() {
     if (closest && !announcedReportIdsRef.current[closest.report.id]) {
       announcedReportIdsRef.current[closest.report.id] = true;
       const distText = formatDistance(closest.distanceMeters);
+      playNavChime('alert', preferences.voiceVolume, preferences.voiceMuted);
       speakNavigation(
         `${REPORT_CATALOG[closest.report.type].voicePhrase} A ${distText}.`,
         preferences.voiceVolume,
@@ -395,21 +416,49 @@ export default function App() {
   }, [showToast]);
 
   const handleStartNavigation = useCallback(() => {
-    if (!activeRoute || !destination) return;
-    geo.resetTripTracking();
-    announcedStepIndexRef.current = -1;
+    if (!destination) {
+      showToast('Primero elige un destino arriba.');
+      return;
+    }
+    if (!originPoint) {
+      showToast('Agrega tu ubicación o activa el GPS para iniciar.');
+      setLocationModalOpen(true);
+      return;
+    }
+    if (!activeRoute) {
+      showToast('Espera un segundo mientras termina de calcular la ruta.');
+      setRouteRefreshToken((c) => c + 1);
+      return;
+    }
+
+    try {
+      geo.resetTripTracking();
+    } catch {
+      // Never block starting navigation if trip counters fail
+    }
+    // Pre-mark current step so the turn-by-turn effect doesn't immediately cancel the start greeting!
+    announcedStepIndexRef.current = activeStepInfo.stepIndex;
     setIsNavigating(true);
     setAvatarVisible(true);
     setFollowGps(true);
     setRecenterSignal((c) => c + 1);
+    showToast(`Ruta iniciada hacia ${destination.label}`);
+
+    // Instant chime guarantees audible confirmation even while TTS initializes inside APK
+    playNavChime('start', preferences.voiceVolume, preferences.voiceMuted);
+
     const first = activeRoute.steps[0]?.instruction;
-    speakNavigation(
-      `Iniciando navegación hacia ${destination.label}. ${first ?? ''}`,
-      preferences.voiceVolume,
-      preferences.voiceMuted,
-      true
-    );
-  }, [activeRoute, destination, geo, preferences.voiceVolume, preferences.voiceMuted]);
+    try {
+      speakNavigation(
+        `Iniciando ruta hacia ${destination.label}. ${first ?? ''}`,
+        preferences.voiceVolume,
+        preferences.voiceMuted,
+        true
+      );
+    } catch {
+      // Never block starting navigation if TTS throws on mobile WebView
+    }
+  }, [activeRoute, activeStepInfo.stepIndex, destination, originPoint, geo, preferences.voiceVolume, preferences.voiceMuted, showToast]);
 
   const handleFinishNavigation = useCallback(async () => {
     stopSpeaking();
@@ -478,6 +527,322 @@ export default function App() {
     });
     return promise;
   }, [geo]);
+
+  const handleSofiaVoiceInput = useCallback(
+    (rawText: string): string => {
+      const clean = rawText.trim();
+      const norm = clean
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+      const nextStep = activeStepInfo.step;
+      const followingStep =
+        activeRoute && activeStepInfo.stepIndex + 1 < activeRoute.steps.length
+          ? activeRoute.steps[activeStepInfo.stepIndex + 1]
+          : null;
+      const nextTurnPhrase = nextStep
+        ? `${activeStepInfo.distanceMeters && activeStepInfo.distanceMeters > 40 ? `En ${formatDistance(activeStepInfo.distanceMeters)}, ` : ''}${nextStep.instruction}`
+        : '';
+
+      // 1. Mute / Unmute commands
+      if (/\b(silencia|silencio|callate|apaga la voz|quita la voz)\b/.test(norm)) {
+        void updatePreferences({ voiceMuted: true });
+        return 'Voz silenciada. Cuando quieras reactivarla toca el ícono de audio.';
+      }
+      if (/\b(activa la voz|enciende la voz|hablame|con voz)\b/.test(norm)) {
+        void updatePreferences({ voiceMuted: false });
+        return 'Listo, voz activada. Te voy guiando en tu ruta.';
+      }
+
+      // 2. Recenter map / current location
+      if (/\b(centra|centrame|donde estoy|mi ubicacion|en que lugar estoy)\b/.test(norm)) {
+        if (geo.position) {
+          setFollowGps(true);
+          setRecenterSignal((c) => c + 1);
+          const where = geo.savedLocationLabel || 'tu ubicación actual';
+          return nextTurnPhrase
+            ? `Mapa centrado en ${where}. ${nextTurnPhrase}`
+            : `Mapa centrado en ${where}.`;
+        }
+        return 'Todavía no tengo tu ubicación guardada. Toca el botón de GPS para agregarla.';
+      }
+
+      // 2.5. Real route-change / alternative / avoid-police / avoid-cars / easier-route commands
+      const routeIntent = parseRouteChangeIntent(norm);
+      if (routeIntent.isReroute) {
+        if (!destination || !originPoint) {
+          return 'Primero elige un destino arriba para poder buscarte otra ruta.';
+        }
+
+        if (routeIntent.resetToNormal) {
+          pendingVoiceRerouteRef.current = null;
+          rejectedRouteSignaturesRef.current.clear();
+          detourGroupRef.current = 1;
+          setVoiceSearchRequest(null);
+          setSelectedRouteIndex(0);
+          announcedStepIndexRef.current = -1;
+          setRouteRefreshToken((c) => c + 1);
+          showToast('Volviendo a la ruta principal.');
+          return 'Listo, vuelvo a calcular la ruta principal más rápida con tráfico en vivo.';
+        }
+
+        const currentSig = activeRoute ? routeSignature(activeRoute) : '';
+        if (currentSig) {
+          rejectedRouteSignaturesRef.current.add(currentSig);
+        }
+
+        const currentAvoidHits =
+          activeRoute && routeIntent.avoidTypes.length > 0
+            ? countReportsAlongRoute(activeRoute, reports, routeIntent.avoidTypes)
+            : 0;
+
+        const requiresNewModifierFetch =
+          routeIntent.avoidHighways || routeIntent.avoidTolls || routeIntent.avoidFerries;
+
+        const instantChoice = pickBestAlternativeRoute(
+          routes,
+          reports,
+          routeIntent,
+          currentSig,
+          selectedRouteIndex,
+          rejectedRouteSignaturesRef.current
+        );
+
+        const instantIsClearlyDifferent =
+          instantChoice !== null && instantChoice.overlapWithCurrent < 0.72;
+
+        const instantSatisfiesAvoid =
+          instantChoice !== null &&
+          (routeIntent.avoidTypes.length === 0 ||
+            instantChoice.avoidHits === 0 ||
+            instantChoice.avoidHits < currentAvoidHits);
+
+        const instantSatisfiesToll =
+          !routeIntent.avoidTolls || (instantChoice !== null && !instantChoice.route.hasTollHint);
+
+        // Switch instantly ONLY if we already have an unrejected, genuinely different side/corridor
+        if (
+          instantChoice &&
+          instantIsClearlyDifferent &&
+          !rejectedRouteSignaturesRef.current.has(routeSignature(instantChoice.route)) &&
+          !routeIntent.avoidHighways &&
+          !routeIntent.avoidFerries &&
+          instantSatisfiesToll &&
+          instantSatisfiesAvoid
+        ) {
+          pendingVoiceRerouteRef.current = null;
+          setSelectedRouteIndex(instantChoice.index);
+          announcedStepIndexRef.current = -1;
+          const reply = formatRouteSwitchSpeech(instantChoice, routeIntent, currentAvoidHits);
+          showToast(
+            `Ruta cambiada${instantChoice.route.corridorLabel ? ` (${instantChoice.route.corridorLabel})` : ''}: ${instantChoice.route.summary}`
+          );
+          return reply;
+        }
+
+        // Launch parallel real alternative search (modifiers + perpendicular left/right via-waypoints)
+        const nextToken = ++voiceSearchCounterRef.current;
+        const activeGroup = detourGroupRef.current;
+        detourGroupRef.current = activeGroup === 1 ? 2 : 1;
+
+        const avoidHighwaysFlag = requiresNewModifierFetch
+          ? preferences.avoidHighways || routeIntent.avoidHighways
+          : !preferences.avoidHighways;
+        const avoidTollsFlag = requiresNewModifierFetch
+          ? preferences.avoidTolls || routeIntent.avoidTolls
+          : preferences.avoidTolls || (preferences.avoidHighways ? true : false);
+        const avoidFerriesFlag = preferences.avoidFerries || routeIntent.avoidFerries;
+
+        pendingVoiceRerouteRef.current = {
+          intent: routeIntent,
+          excludeSignature: currentSig,
+          excludeIndex: selectedRouteIndex,
+          currentAvoidHits,
+          attempt: 1,
+        };
+        setVoiceSearchRequest({
+          token: nextToken,
+          avoidHighways: avoidHighwaysFlag,
+          avoidTolls: avoidTollsFlag,
+          avoidFerries: avoidFerriesFlag,
+          includeLateralDetours: true,
+          detourGroup: activeGroup,
+        });
+        showToast(`Buscando otra ruta real ${routeIntent.reasonLabel}...`);
+        return `Buscando otra ruta diferente ${routeIntent.reasonLabel} hacia ${destination.label}. En un segundo te doy otra vía real.`;
+      }
+
+      // 3. Police / radar / traffic / hazards nearby
+      if (/\b(policia|reten|control|radar|camara|trafico|presa|peligro|accidente|obra|cerrada|bache|hueco|alerta)\b/.test(norm)) {
+        if (proximityBanner) {
+          const meta = REPORT_CATALOG[proximityBanner.report.type];
+          return `${meta.voicePhrase} A ${formatDistance(proximityBanner.distanceMeters)}.`;
+        }
+        if (geo.position && reports.length > 0) {
+          let nearest: { type: ReportType; dist: number } | null = null;
+          for (const r of reports) {
+            if (!visibleTypes[r.type] || r.type === 'fuel') continue;
+            const d = haversineMeters(geo.position, { lat: r.lat, lng: r.lng });
+            if (!nearest || d < nearest.dist) {
+              nearest = { type: r.type, dist: d };
+            }
+          }
+          if (nearest && nearest.dist <= 5000) {
+            return `La alerta más cercana es ${REPORT_CATALOG[nearest.type].label.toLowerCase()} a ${formatDistance(nearest.dist)}.`;
+          }
+        }
+        return 'No veo alertas de policías, radares ni peligros cerca de ti en este momento.';
+      }
+
+      // 4. Speed / speed limit
+      if (/\b(velocidad|rapido|limite|kilometros por hora)\b/.test(norm)) {
+        const limitPart = effectiveSpeedLimit
+          ? ` El límite marcado es ${effectiveSpeedLimit} kilómetros por hora.`
+          : '';
+        return `Vas a ${geo.speedKmh} kilómetros por hora.${limitPart}`;
+      }
+
+      // 5. ETA / time / distance remaining
+      if (/\b(cuanto falta|tiempo|distancia|a que hora llego|hora de llegada|eta|llegamos)\b/.test(norm)) {
+        if (activeRoute && destination) {
+          const durSec = activeRoute.durationMillis / 1000;
+          return `Hacia ${destination.label} faltan ${formatDistance(activeRoute.distanceMeters)}, unos ${formatDuration(durSec)}. Llegas aproximadamente a las ${formatEtaTime(durSec)}.`;
+        }
+        return 'Todavía no hay una ruta activa. Elige un destino para decirte el tiempo y distancia exactos.';
+      }
+
+      // 6. Repeat last instruction
+      if (/\b(repite|repetir|otra vez|que dijiste|no escuche)\b/.test(norm)) {
+        return nextTurnPhrase || 'Aún no hay indicaciones de ruta activas para repetir.';
+      }
+
+      // 7. Next turn / where to go ahead ("por dónde voy", "dónde me meto", "a qué lado", "qué hago")
+      if (/\b(por donde voy|donde voy|voy en ruta|donde me meto|por donde me meto|donde me tengo que ir|donde doblo|donde giro|a que lado|aquel lado|para que lado|derecha o izquierda|izquierda o derecha|que hago|que toca|me toca|mas adelante|que sigue|siguiente|proximo giro|hacia donde|indica|guiame|direccion|instruccion)\b/.test(norm)) {
+        if (activeRoute && nextTurnPhrase) {
+          const destPart = destination ? `Vas rumbo a ${destination.label}. ` : '';
+          const afterPart = followingStep ? ` Después, ${followingStep.instruction}` : '';
+          return `${destPart}${nextTurnPhrase}${afterPart}`;
+        }
+        return 'Aún no tienes una ruta iniciada. Busca tu destino arriba y te diré exactamente dónde doblar.';
+      }
+
+      // 8. Default: Repeat/confirm what the user told Sofía AND give the next live turn if navigating!
+      if (nextTurnPhrase) {
+        return `Entendido, dijiste: ${clean}. Siguiente paso: ${nextTurnPhrase}`;
+      }
+      return `Te escuché: ${clean}.`;
+    },
+    [
+      activeStepInfo,
+      activeRoute,
+      destination,
+      originPoint,
+      routes,
+      selectedRouteIndex,
+      geo.position,
+      geo.savedLocationLabel,
+      geo.speedKmh,
+      effectiveSpeedLimit,
+      proximityBanner,
+      reports,
+      visibleTypes,
+      preferences.avoidHighways,
+      preferences.avoidTolls,
+      preferences.avoidFerries,
+      updatePreferences,
+      showToast,
+    ]
+  );
+
+  const handleFindAnotherRouteClick = useCallback(() => {
+    if (!destination || !originPoint) return;
+    const reply = handleSofiaVoiceInput('búscame otra ruta por otro lado');
+    if (reply) {
+      speakNavigation(reply, preferences.voiceVolume, preferences.voiceMuted, true);
+    }
+  }, [destination, originPoint, handleSofiaVoiceInput, preferences.voiceVolume, preferences.voiceMuted]);
+
+  const handleVoiceRoutesResult = useCallback(
+    (mergedRoutes: ComputedRouteOption[], req: VoiceSearchRequest): number | null => {
+      const pending = pendingVoiceRerouteRef.current;
+      if (!pending) return null;
+
+      const choice = pickBestAlternativeRoute(
+        mergedRoutes,
+        reports,
+        pending.intent,
+        pending.excludeSignature,
+        pending.excludeIndex,
+        rejectedRouteSignaturesRef.current
+      );
+
+      // If avoiding reports and attempt 1 didn't improve count yet, try wider group 2 corridors + flipped modifiers once
+      if (
+        choice &&
+        pending.intent.avoidTypes.length > 0 &&
+        choice.avoidHits >= pending.currentAvoidHits &&
+        pending.attempt === 1
+      ) {
+        pending.attempt = 2;
+        const nextToken = ++voiceSearchCounterRef.current;
+        setVoiceSearchRequest({
+          token: nextToken,
+          avoidHighways: !req.avoidHighways,
+          avoidTolls: req.avoidHighways ? true : !req.avoidTolls,
+          avoidFerries: req.avoidFerries,
+          includeLateralDetours: true,
+          detourGroup: req.detourGroup === 1 ? 2 : 1,
+        });
+        return null;
+      }
+
+      if (choice) {
+        pendingVoiceRerouteRef.current = null;
+        announcedStepIndexRef.current = -1;
+        const speech = formatRouteSwitchSpeech(
+          choice,
+          pending.intent,
+          pending.currentAvoidHits
+        );
+        showToast(
+          `Nueva ruta${choice.route.corridorLabel ? ` (${choice.route.corridorLabel})` : ''}: ${choice.route.summary}`
+        );
+        speakNavigation(speech, preferences.voiceVolume, preferences.voiceMuted, true);
+        return choice.index;
+      }
+
+      // No distinct route found yet: retry once with wider perpendicular corridors (group 2)
+      if (pending.attempt === 1) {
+        pending.attempt = 2;
+        const nextToken = ++voiceSearchCounterRef.current;
+        setVoiceSearchRequest({
+          token: nextToken,
+          avoidHighways: !req.avoidHighways,
+          avoidTolls: !req.avoidTolls,
+          avoidFerries: true,
+          includeLateralDetours: true,
+          detourGroup: req.detourGroup === 1 ? 2 : 1,
+        });
+        return null;
+      }
+
+      pendingVoiceRerouteRef.current = null;
+      const honestMsg = `Revisé por varios lados, pero Google Maps solo encuentra esta vía disponible hacia ${destination?.label || 'tu destino'} en este momento.`;
+      showToast('Solo hay una ruta real disponible aquí.');
+      speakNavigation(honestMsg, preferences.voiceVolume, preferences.voiceMuted, true);
+      return null;
+    },
+    [reports, destination?.label, preferences.voiceVolume, preferences.voiceMuted, showToast]
+  );
+
+  const handleVoiceRoutesError = useCallback(() => {
+    if (!pendingVoiceRerouteRef.current) return;
+    pendingVoiceRerouteRef.current = null;
+    const msg = 'No pude consultar rutas alternas en este momento. Intenta de nuevo en unos segundos.';
+    showToast('Error al buscar ruta alterna.');
+    speakNavigation(msg, preferences.voiceVolume, preferences.voiceMuted, true);
+  }, [preferences.voiceVolume, preferences.voiceMuted, showToast]);
 
   const handleOpenLocationModal = useCallback(
     (autoDetectWhenEmpty = true) => {
@@ -602,6 +967,7 @@ export default function App() {
               selectedRouteIndex={selectedRouteIndex}
               showTrafficLayer={showTrafficLayer}
               isDark={isDark}
+              isNavigating={isNavigating}
               onRoutesComputed={(list, notice) => {
                 setRoutes(list);
                 setRouteNotice(notice);
@@ -610,6 +976,9 @@ export default function App() {
               onRouteError={setRouteError}
               onSelectRouteIndex={setSelectedRouteIndex}
               refreshToken={routeRefreshToken}
+              voiceSearchRequest={voiceSearchRequest}
+              onVoiceRoutesResult={handleVoiceRoutesResult}
+              onVoiceRoutesError={handleVoiceRoutesError}
             />
 
             {/* Real User GPS Marker */}
@@ -754,10 +1123,18 @@ export default function App() {
                     favorites={favorites}
                     selectedDestination={destination}
                     onSelectDestination={(dest) => {
+                      pendingVoiceRerouteRef.current = null;
+                      rejectedRouteSignaturesRef.current.clear();
+                      detourGroupRef.current = 1;
+                      setVoiceSearchRequest(null);
                       setDestination(dest);
                       setIsNavigating(false);
                     }}
                     onClearDestination={() => {
+                      pendingVoiceRerouteRef.current = null;
+                      rejectedRouteSignaturesRef.current.clear();
+                      detourGroupRef.current = 1;
+                      setVoiceSearchRequest(null);
                       setDestination(null);
                       setRoutes([]);
                       setIsNavigating(false);
@@ -878,9 +1255,9 @@ export default function App() {
           </div>
         )}
 
-        {/* Talking Human Avatar Assistant (appears automatically when starting a route) */}
+        {/* Talking Human Avatar Assistant (appears automatically when starting a route or when previewed) */}
         <AvatarAssistant
-          visible={isNavigating && avatarVisible}
+          visible={avatarVisible}
           volume={preferences.voiceVolume}
           muted={preferences.voiceMuted}
           onToggleMute={() =>
@@ -888,6 +1265,7 @@ export default function App() {
           }
           onClose={() => setAvatarVisible(false)}
           lastInstruction={activeStepInfo.step?.instruction}
+          onVoiceInput={handleSofiaVoiceInput}
         />
 
         {/* Compact reopen chip if user hid Sofía while navigating */}
@@ -907,6 +1285,38 @@ export default function App() {
             </button>
           </div>
         )}
+
+        {/* Quick preview chip so user can see and hear Sofía talking before starting a route */}
+        {!isNavigating &&
+          !avatarVisible &&
+          !destination &&
+          !locationModalOpen &&
+          !pickingLocationOnMap &&
+          !selectedReport &&
+          !drawerOpen && (
+            <div className="fixed left-3 sm:left-4 bottom-[96px] sm:bottom-[110px] z-[30] pointer-events-auto sheet-enter">
+              <button
+                type="button"
+                onClick={() => {
+                  setAvatarVisible(true);
+                  speakNavigation(
+                    'Hola, soy Sofía. Cuando inicies tu ruta te iré repitiendo cada giro y alerta en voz alta.',
+                    preferences.voiceVolume,
+                    preferences.voiceMuted,
+                    true
+                  );
+                }}
+                className="liquid-glass-strong glass-sheen h-10 pl-1.5 pr-3 rounded-2xl flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-transform"
+              >
+                <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-700 text-white text-xs font-display font-bold flex items-center justify-center shrink-0">
+                  S
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                  Sofía · Voz
+                </span>
+              </button>
+            </div>
+          )}
 
         {/* Proximity Alert Banner (Police / Radar / Hazard approaching) */}
         {proximityBanner && !selectedReport && (
@@ -953,6 +1363,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    pendingVoiceRerouteRef.current = null;
+                    rejectedRouteSignaturesRef.current.clear();
+                    detourGroupRef.current = 1;
+                    setVoiceSearchRequest(null);
                     setDestination(null);
                     setRoutes([]);
                   }}
@@ -1024,11 +1438,29 @@ export default function App() {
 
               {/* Route Alternatives */}
               {!routeLoading && routes.length > 0 && (
-                <div className="space-y-2">
+                <div className="space-y-2 max-h-[210px] overflow-y-auto pr-0.5">
                   {routes.map((opt) => {
                     const active = opt.index === selectedRouteIndex;
                     const durSec = opt.durationMillis / 1000;
                     const diffMin = Math.round((opt.durationMillis - opt.staticDurationMillis) / 60000);
+                    const policeCount =
+                      reports.length > 0
+                        ? countReportsAlongRoute(opt, reports, ['police'])
+                        : 0;
+                    const hazardCount =
+                      reports.length > 0
+                        ? countReportsAlongRoute(opt, reports, [
+                            'police',
+                            'radar',
+                            'traffic',
+                            'accident',
+                            'pothole',
+                            'roadwork',
+                            'closed',
+                            'hazard',
+                            'stopped_vehicle',
+                          ])
+                        : 0;
                     return (
                       <button
                         key={opt.id}
@@ -1041,10 +1473,17 @@ export default function App() {
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono-num text-lg font-bold text-slate-900 dark:text-white leading-none">
-                            {formatDuration(durSec)}
-                          </span>
-                          <span className="text-xs font-mono-num text-slate-600 dark:text-slate-300">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono-num text-lg font-bold text-slate-900 dark:text-white leading-none">
+                              {formatDuration(durSec)}
+                            </span>
+                            {opt.corridorLabel && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/14 text-sky-700 dark:text-sky-300 capitalize whitespace-nowrap">
+                                {opt.corridorLabel}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs font-mono-num text-slate-600 dark:text-slate-300 shrink-0">
                             {formatDistance(opt.distanceMeters)} · Llega {formatEtaTime(durSec)}
                           </span>
                         </div>
@@ -1064,6 +1503,28 @@ export default function App() {
                               <span className="shrink-0">Peaje</span>
                             </>
                           )}
+                          {policeCount > 0 ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-sky-700 dark:text-sky-300 font-semibold shrink-0">
+                                {policeCount} policía{policeCount === 1 ? '' : 's'}
+                              </span>
+                            </>
+                          ) : hazardCount > 0 ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-600 dark:text-amber-400 shrink-0">
+                                {hazardCount} alerta{hazardCount === 1 ? '' : 's'}
+                              </span>
+                            </>
+                          ) : reports.length > 0 ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
+                                Sin alertas
+                              </span>
+                            </>
+                          ) : null}
                         </div>
                       </button>
                     );
@@ -1071,9 +1532,18 @@ export default function App() {
                 </div>
               )}
 
-              {/* Primary CTA */}
-              {activeRoute && !routeLoading && (
+              {/* Primary CTAs — always usable whenever a real route exists */}
+              {activeRoute && (
                 <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={routeLoading}
+                    onClick={handleFindAnotherRouteClick}
+                    className="btn-3d btn-3d-glass h-12 px-3.5 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 text-slate-800 dark:text-white disabled:opacity-60"
+                  >
+                    <RouteIcon className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                    Otra ruta
+                  </button>
                   <button
                     type="button"
                     onClick={handleStartNavigation}
@@ -1292,6 +1762,10 @@ export default function App() {
           gpsPosition={geo.position}
           selectedDest={destination}
           onNavigateToPoint={(dest) => {
+            pendingVoiceRerouteRef.current = null;
+            rejectedRouteSignaturesRef.current.clear();
+            detourGroupRef.current = 1;
+            setVoiceSearchRequest(null);
             setDestination(dest);
             setIsNavigating(false);
           }}

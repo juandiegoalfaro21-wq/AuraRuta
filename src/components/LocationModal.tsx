@@ -3,13 +3,16 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
   AlertTriangle,
   Check,
+  Copy,
   Crosshair,
+  Link2,
   Loader2,
   MapPin,
   Navigation,
   RefreshCw,
   Search,
   Trash2,
+  Wifi,
   X,
 } from 'lucide-react';
 import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
@@ -48,6 +51,109 @@ function formatCoords(pt: LatLngPoint): string {
   return `${pt.lat.toFixed(6)}, ${pt.lng.toFixed(6)}`;
 }
 
+function isValidLatLng(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+/** Extracts real lat/lng from plain coords, Google Maps URLs, Apple Maps URLs, or geo: URIs */
+function parseCoordinatesOrMapLink(raw: string): LatLngPoint | null {
+  const text = raw.trim();
+  if (!text) return null;
+
+  const patterns: RegExp[] = [
+    // Google Maps !3dLAT!4dLNG
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/i,
+    // Google Maps @LAT,LNG
+    /@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/,
+    // Query params q=, ll=, query=, center=, destination=, coordinate=
+    /[?&](?:q|ll|query|center|destination|coordinate)=(-?\d+(?:\.\d+)?)(?:%2C|,|\s)+(-?\d+(?:\.\d+)?)/i,
+    // geo:LAT,LNG
+    /^geo:(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i,
+    // Plain "LAT, LNG" or "LAT LNG"
+    /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/,
+  ];
+
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) {
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (isValidLatLng(lat, lng)) {
+        return { lat, lng };
+      }
+    }
+  }
+  return null;
+}
+
+async function fetchApproxIpLocation(): Promise<{
+  point: LatLngPoint;
+  label: string;
+  address: string;
+} | null> {
+  const tryFetch = async (url: string, signal: AbortSignal) => {
+    const res = await fetch(url, { signal });
+    if (!res.ok) return null;
+    return (await res.json()) as Record<string, unknown>;
+  };
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 6500);
+  try {
+    // Provider 1: ipwho.is (HTTPS, CORS, no key)
+    try {
+      const data = await tryFetch('https://ipwho.is/', controller.signal);
+      if (data && data.success !== false) {
+        const lat = Number(data.latitude);
+        const lng = Number(data.longitude);
+        if (isValidLatLng(lat, lng)) {
+          const city = typeof data.city === 'string' ? data.city : '';
+          const region = typeof data.region === 'string' ? data.region : '';
+          const country = typeof data.country === 'string' ? data.country : '';
+          const parts = [city, region, country].filter(Boolean);
+          return {
+            point: { lat, lng },
+            label: city || 'Mi ciudad aproximada',
+            address: parts.length > 0 ? `${parts.join(', ')} (aproximada por conexión)` : `Coordenadas: ${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          };
+        }
+      }
+    } catch {
+      // Fall through to provider 2
+    }
+
+    // Provider 2: geojs.io (HTTPS, CORS, no key)
+    const geo = await tryFetch('https://get.geojs.io/v1/ip/geo.json', controller.signal);
+    if (geo) {
+      const lat = Number(geo.latitude);
+      const lng = Number(geo.longitude);
+      if (isValidLatLng(lat, lng)) {
+        const city = typeof geo.city === 'string' ? geo.city : '';
+        const region = typeof geo.region === 'string' ? geo.region : '';
+        const country = typeof geo.country === 'string' ? geo.country : '';
+        const parts = [city, region, country].filter(Boolean);
+        return {
+          point: { lat, lng },
+          label: city || 'Mi ciudad aproximada',
+          address: parts.length > 0 ? `${parts.join(', ')} (aproximada por conexión)` : `Coordenadas: ${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+        };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 export function LocationModal({
   open,
   onClose,
@@ -79,6 +185,19 @@ export function LocationModal({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [pickingSuggestion, setPickingSuggestion] = useState(false);
+  const [coordsInput, setCoordsInput] = useState('');
+  const [coordsError, setCoordsError] = useState<string | null>(null);
+  const [ipLoading, setIpLoading] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const isEmbedded =
+    typeof window !== 'undefined' && (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
 
   const lastGeocodedKeyRef = useRef<string | null>(null);
   const geocoderRef = useRef<google.maps.Geocoder | null>(null);
@@ -246,6 +365,70 @@ export function LocationModal({
     [placesLib, resetSession, onPreviewPoint]
   );
 
+  const handleDetectByIp = useCallback(async () => {
+    setErrorState(null);
+    setCoordsError(null);
+    setIpLoading(true);
+    try {
+      const found = await fetchApproxIpLocation();
+      if (!found) {
+        setErrorState({
+          reason: 'unavailable',
+          message:
+            'No pudimos detectar tu ciudad por conexión. Pega un enlace de Google/Apple Maps, busca tu dirección o elige en el mapa.',
+        });
+        return;
+      }
+      const next: CandidateLocation = {
+        point: found.point,
+        address: found.address,
+        label: found.label,
+        source: 'manual',
+        accuracyMeters: null,
+      };
+      lastGeocodedKeyRef.current = `${found.point.lat.toFixed(5)},${found.point.lng.toFixed(5)}`;
+      setCandidate(next);
+      setCustomLabel(found.label);
+      onPreviewPoint(found.point);
+    } finally {
+      setIpLoading(false);
+    }
+  }, [onPreviewPoint]);
+
+  const handleApplyCoordsOrLink = useCallback(() => {
+    setCoordsError(null);
+    const parsed = parseCoordinatesOrMapLink(coordsInput);
+    if (!parsed) {
+      setCoordsError(
+        'Pega coordenadas (ej. 9.9281, -84.0907) o un enlace completo de Google Maps / Apple Maps.'
+      );
+      return;
+    }
+    const next: CandidateLocation = {
+      point: parsed,
+      address: `Coordenadas: ${formatCoords(parsed)}`,
+      label: 'Mi ubicación',
+      source: 'manual',
+      accuracyMeters: null,
+    };
+    lastGeocodedKeyRef.current = null;
+    setCandidate(next);
+    setCustomLabel(next.label);
+    setErrorState(null);
+    setCoordsInput('');
+    onPreviewPoint(parsed);
+  }, [coordsInput, onPreviewPoint]);
+
+  const handleCopyStandaloneUrl = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2600);
+    } catch {
+      setCopiedLink(false);
+    }
+  }, []);
+
   const handleConfirmSave = () => {
     if (!candidate) return;
     onSaveCandidate({
@@ -372,19 +555,48 @@ export function LocationModal({
               }`}
             >
               <AlertTriangle className="w-4.5 h-4.5 shrink-0 mt-0.5" />
-              <div className="space-y-1">
+              <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="font-bold">
-                  {isDenied ? 'Permiso de ubicación no concedido' : 'No se pudo obtener el GPS'}
+                  {isDenied ? 'Permiso de ubicación bloqueado aquí' : 'No se pudo obtener el GPS'}
                 </div>
                 <p>{errorState.message}</p>
                 {isDenied && (
-                  <p className="text-[11px] opacity-85">
-                    En el candado o ajustes de tu navegador permite «Ubicación», o usa la búsqueda manual / mapa aquí abajo.
+                  <p className="text-[11px] opacity-90">
+                    {isEmbedded
+                      ? 'Los teléfonos (especialmente iPhone) bloquean el GPS dentro de vistas previas. Usa las alternativas reales de abajo o copia el enlace para abrirlo directo en Safari / Chrome.'
+                      : 'En el candado o ajustes de tu navegador permite «Ubicación», o usa cualquiera de las alternativas de abajo.'}
                   </p>
+                )}
+                {isEmbedded && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyStandaloneUrl()}
+                    className="btn-3d btn-3d-glass mt-1 h-8 px-3 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5"
+                  >
+                    {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedLink ? 'Enlace copiado' : 'Copiar enlace para Safari / Chrome'}
+                  </button>
                 )}
               </div>
             </div>
           )}
+
+          {/* Alternative 1: Real approximate city by internet connection (works even inside iframes!) */}
+          <button
+            type="button"
+            disabled={ipLoading}
+            onClick={() => void handleDetectByIp()}
+            className="btn-3d btn-3d-glass w-full h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-65"
+          >
+            {ipLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+            ) : (
+              <Wifi className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            )}
+            {ipLoading
+              ? 'Buscando tu ciudad por conexión...'
+              : 'Detectar mi ciudad por conexión (alternativa)'}
+          </button>
 
           {/* Detected / Picked Candidate Review & Save Field */}
           {candidate && (
@@ -520,6 +732,41 @@ export function LocationModal({
                   );
                 })}
               </ul>
+            )}
+          </div>
+
+          {/* Alternative 2: Paste Google Maps / Apple Maps link or exact phone coordinates */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+              <Link2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              Pegar enlace de Google / Apple Maps o coordenadas
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={coordsInput}
+                onChange={(e) => {
+                  setCoordsInput(e.target.value);
+                  if (coordsError) setCoordsError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleApplyCoordsOrLink();
+                }}
+                placeholder="Ej. 9.9281, -84.0907 o enlace de Maps"
+                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white/80 dark:bg-slate-900/75 border border-slate-900/12 dark:border-white/15 text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500/45 placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                onClick={handleApplyCoordsOrLink}
+                className="btn-3d btn-3d-primary h-10 px-3.5 rounded-xl text-xs font-bold shrink-0"
+              >
+                Usar
+              </button>
+            </div>
+            {coordsError && (
+              <p className="text-[11px] text-rose-600 dark:text-rose-400 leading-snug">
+                {coordsError}
+              </p>
             )}
           </div>
 

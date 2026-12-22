@@ -1,0 +1,46 @@
+{
+  "appId": "com.auraruta.desktop",
+  "productName": "AuraRuta",
+  "copyright": "Copyright © 2026 AuraRuta",
+  "directories": {
+    "output": "release",
+    "buildResources": "."
+  },
+  "files": [
+    "main.cjs",
+    "icon.ico",
+    "www/**/*",
+    "package.json"
+  ],
+  "asar": true,
+  "win": {
+    "icon": "icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "AuraRuta-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "perMachine": false,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "AuraRuta",
+    "installerIcon": "icon.ico",
+    "uninstallerIcon": "icon.ico",
+    "installerHeaderIcon": "icon.ico",
+    "artifactName": "AuraRuta-Setup.${ext}",
+    "deleteAppDataOnUninstall": false
+  },
+  "portable": {
+    "artifactName": "AuraRuta-Portable.${ext}"
+  }
+}

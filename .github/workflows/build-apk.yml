@@ -53,7 +53,7 @@ jobs:
             cp -r dist/* build-www/
           fi
 
-          rm -f build-www/auraruta-apk.zip
+          rm -f build-www/*.zip
           test -f build-www/index.html
           echo "Contenido listo en build-www/:"
           ls -la build-www/
@@ -135,6 +135,180 @@ jobs:
           print('AndroidManifest.xml actualizado correctamente.')
           PYEOF
 
+          # Configurar versión oficial v2.0.1 en Android Gradle
+          GRADLE_FILE="/tmp/cap-app/android/app/build.gradle"
+          python3 - "$GRADLE_FILE" <<'PYEOF'
+          import re, sys
+          path = sys.argv[1]
+          with open(path, 'r', encoding='utf-8') as f:
+              txt = f.read()
+          txt = re.sub(r'versionCode\s+\d+', 'versionCode 20001', txt)
+          txt = re.sub(r'versionName\s+"[^"]*"', 'versionName "2.0.1"', txt)
+          with open(path, 'w', encoding='utf-8') as f:
+              f.write(txt)
+          print('Versión Android actualizada a v2.0.1 (versionCode 20001).')
+          PYEOF
+
+          # Inyectar puente nativo Android TextToSpeech (window.AuraRutaTTS) para voz real en español dentro del APK
+          MAIN_ACT="/tmp/cap-app/android/app/src/main/java/com/auraruta/app/MainActivity.java"
+          mkdir -p "$(dirname "$MAIN_ACT")"
+          cat <<'JAVAEOF' > "$MAIN_ACT"
+          package com.auraruta.app;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.media.AudioAttributes;
+          import android.media.AudioManager;
+          import android.os.Bundle;
+          import android.speech.tts.TextToSpeech;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+
+          public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitListener {
+              private static final int PERMISSION_REQUEST_CODE = 2001;
+              private TextToSpeech tts;
+              private volatile boolean ttsReady = false;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  setVolumeControlStream(AudioManager.STREAM_MUSIC);
+
+                  try {
+                      tts = new TextToSpeech(this, this);
+                  } catch (Throwable ignored) {
+                      ttsReady = false;
+                  }
+
+                  try {
+                      if (getBridge() != null && getBridge().getWebView() != null) {
+                          WebView webView = getBridge().getWebView();
+                          WebSettings settings = webView.getSettings();
+                          settings.setMediaPlaybackRequiresUserGesture(false);
+                          settings.setJavaScriptCanOpenWindowsAutomatically(true);
+                          webView.addJavascriptInterface(new AuraRutaTTSBridge(), "AuraRutaTTS");
+                      }
+                  } catch (Throwable ignored) {
+                  }
+
+                  requestRuntimePermissionsIfNeeded();
+              }
+
+              private void requestRuntimePermissionsIfNeeded() {
+                  String[] desired = new String[] {
+                      Manifest.permission.ACCESS_FINE_LOCATION,
+                      Manifest.permission.ACCESS_COARSE_LOCATION,
+                      Manifest.permission.RECORD_AUDIO
+                  };
+                  List<String> missing = new ArrayList<>();
+                  for (String perm : desired) {
+                      if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+                          missing.add(perm);
+                      }
+                  }
+                  if (!missing.isEmpty()) {
+                      ActivityCompat.requestPermissions(
+                          this,
+                          missing.toArray(new String[0]),
+                          PERMISSION_REQUEST_CODE
+                      );
+                  }
+              }
+
+              @Override
+              public void onInit(int status) {
+                  if (status == TextToSpeech.SUCCESS && tts != null) {
+                      try {
+                          AudioAttributes attrs = new AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                              .build();
+                          tts.setAudioAttributes(attrs);
+                      } catch (Throwable ignored) {
+                      }
+
+                      Locale[] candidates = new Locale[] {
+                          new Locale("es", "MX"),
+                          new Locale("es", "419"),
+                          new Locale("es", "US"),
+                          new Locale("es", "ES"),
+                          new Locale("es")
+                      };
+                      for (Locale loc : candidates) {
+                          int res = tts.setLanguage(loc);
+                          if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                              break;
+                          }
+                      }
+                      ttsReady = true;
+                  }
+              }
+
+              @Override
+              public void onDestroy() {
+                  try {
+                      if (tts != null) {
+                          tts.stop();
+                          tts.shutdown();
+                          tts = null;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  super.onDestroy();
+              }
+
+              public final class AuraRutaTTSBridge {
+                  @JavascriptInterface
+                  public boolean isReady() {
+                      return ttsReady && tts != null;
+                  }
+
+                  @JavascriptInterface
+                  public void speak(String text, double volume, double rate, double pitch) {
+                      if (text == null || text.trim().isEmpty()) return;
+                      runOnUiThread(() -> {
+                          try {
+                              if (tts == null || !ttsReady) return;
+                              float safeVol = (float) Math.max(0.0, Math.min(1.0, volume));
+                              float safeRate = (float) Math.max(0.65, Math.min(1.6, rate));
+                              float safePitch = (float) Math.max(0.75, Math.min(1.35, pitch));
+                              tts.setSpeechRate(safeRate);
+                              tts.setPitch(safePitch);
+                              Bundle params = new Bundle();
+                              params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, safeVol);
+                              tts.speak(
+                                  text.trim(),
+                                  TextToSpeech.QUEUE_FLUSH,
+                                  params,
+                                  "auraruta_" + System.currentTimeMillis()
+                              );
+                          } catch (Throwable ignored) {
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void stop() {
+                      runOnUiThread(() -> {
+                          try {
+                              if (tts != null) {
+                                  tts.stop();
+                              }
+                          } catch (Throwable ignored) {
+                          }
+                      });
+                  }
+              }
+          }
+          JAVAEOF
+
           if [ -f "public/icons/icon-512.png" ]; then
             python3 -m pip install -q pillow || true
             python3 - <<'PYEOF'
@@ -202,17 +376,22 @@ jobs:
       - name: Subir APK como Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AuraRuta-APK
+          name: AuraRuta-APK-v2.0.1
           path: AuraRuta.apk
           retention-days: 90
 
       - name: Publicar APK en GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: AuraRuta Android v1.0.${{ github.run_number }}
+          tag_name: v2.0.1
+          name: AuraRuta Android v2.0.1
           body: |
-            Instalador APK de **AuraRuta** compilado automáticamente para Android.
+            Instalador APK **AuraRuta v2.0.1** compilado automáticamente para Android.
+
+            **Novedades v2.0.1:**
+            - Voz nativa real de Android (`TextToSpeech`) en español y tono de inicio/alerta al arrancar la ruta.
+            - Corrección del inicio de ruta en teléfonos y motor de respaldo de Google Maps.
+            - Mejora de micrófono y búsqueda real de rutas alternas por distintos lados.
 
             Descarga **AuraRuta.apk**, ábrelo en tu teléfono y acepta permitir instalación de apps desconocidas si Android lo solicita.
           files: AuraRuta.apk

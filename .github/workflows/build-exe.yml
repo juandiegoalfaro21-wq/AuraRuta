@@ -1,0 +1,157 @@
+name: Compilar AuraRuta Windows (.exe)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Preparar archivos web compilados (electron/www)
+        shell: pwsh
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path 'electron\www') {
+            Remove-Item -Recurse -Force 'electron\www'
+          }
+          New-Item -ItemType Directory -Force -Path 'electron\www' | Out-Null
+
+          if (-not [string]::IsNullOrWhiteSpace($env:VITE_GOOGLE_MAPS_API_KEY)) {
+            Write-Host 'Compilando desde código fuente con VITE_GOOGLE_MAPS_API_KEY de Secrets...'
+            npm install --legacy-peer-deps
+            npm run build
+            Copy-Item -Path 'dist\*' -Destination 'electron\www\' -Recurse -Force
+          } elseif (Test-Path 'public\auraruta-apk.zip') {
+            Write-Host 'Usando el paquete compilado public\auraruta-apk.zip...'
+            Expand-Archive -Path 'public\auraruta-apk.zip' -DestinationPath 'electron\www' -Force
+          } else {
+            Write-Host 'Compilando desde código fuente...'
+            npm install --legacy-peer-deps
+            npm run build
+            Copy-Item -Path 'dist\*' -Destination 'electron\www\' -Recurse -Force
+          }
+
+          # Remove any stray zip archives so the installer only bundles app assets
+          Get-ChildItem -Path 'electron\www' -Filter '*.zip' -Recurse | Remove-Item -Force
+
+          if (-not (Test-Path 'electron\www\index.html')) {
+            throw 'Falta electron\www\index.html después de preparar la aplicación.'
+          }
+          if (-not (Test-Path 'electron\icon.ico') -and (Test-Path 'public\icons\icon.ico')) {
+            Copy-Item -Path 'public\icons\icon.ico' -Destination 'electron\icon.ico' -Force
+          }
+          if (-not (Test-Path 'electron\icon.ico')) {
+            throw 'Falta electron\icon.ico necesario para el ejecutable de Windows.'
+          }
+
+          Write-Host 'Contenido listo en electron\www:'
+          Get-ChildItem -Path 'electron\www'
+
+      - name: Compilar instalador y versión portable (.exe) con Electron
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location 'electron'
+          try {
+            npm install --no-audit --no-fund
+            npx electron-builder --config electron-builder.json --win nsis portable --x64 --publish never
+
+            Write-Host 'Archivos generados en electron\release:'
+            Get-ChildItem -Path 'release' -File | Format-Table Name, Length
+          } finally {
+            Pop-Location
+          }
+
+          $setupSrc = Join-Path 'electron\release' 'AuraRuta-Setup.exe'
+          if (-not (Test-Path $setupSrc)) {
+            $setupSrc = (Get-ChildItem -Path 'electron\release' -Filter '*Setup*.exe' | Select-Object -First 1).FullName
+          }
+          $portableSrc = Join-Path 'electron\release' 'AuraRuta-Portable.exe'
+          if (-not (Test-Path $portableSrc)) {
+            $portableSrc = (Get-ChildItem -Path 'electron\release' -Filter '*Portable*.exe' | Select-Object -First 1).FullName
+          }
+
+          if (-not $setupSrc -or -not (Test-Path $setupSrc)) {
+            throw 'No se encontró el instalador AuraRuta-Setup.exe en electron\release.'
+          }
+          if (-not $portableSrc -or -not (Test-Path $portableSrc)) {
+            throw 'No se encontró el ejecutable AuraRuta-Portable.exe en electron\release.'
+          }
+
+          Copy-Item -Path $setupSrc -Destination (Join-Path $env:GITHUB_WORKSPACE 'AuraRuta-Setup.exe') -Force
+          Copy-Item -Path $portableSrc -Destination (Join-Path $env:GITHUB_WORKSPACE 'AuraRuta-Portable.exe') -Force
+
+          Get-Item 'AuraRuta-Setup.exe', 'AuraRuta-Portable.exe' | Format-Table Name, Length
+
+      - name: Subir instalador y portable como Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraRuta-Windows-EXE
+          path: |
+            AuraRuta-Setup.exe
+            AuraRuta-Portable.exe
+          retention-days: 90
+
+      - name: Publicar ambos .exe en GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: AuraRuta Windows v2.0.1 (.exe)
+          body: |
+            Ejecutables de escritorio de **AuraRuta** compilados automáticamente para Windows (x64) con Electron.
+
+            - **`AuraRuta-Setup.exe`** — Instalador clásico (elige carpeta, crea acceso directo en Escritorio y Menú Inicio).
+            - **`AuraRuta-Portable.exe`** — Versión portable (no requiere instalación; abre con doble clic).
+
+            > Si Windows SmartScreen muestra un aviso porque el instalador no está firmado digitalmente, pulsa **«Más información» → «Ejecutar de todas formas»**.
+          files: |
+            AuraRuta-Setup.exe
+            AuraRuta-Portable.exe
+          make_latest: false
+
+      - name: Agregar enlaces de descarga Windows al README
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $repo = '${{ github.repository }}'
+          $setupUrl = "https://github.com/$repo/releases/download/windows-latest/AuraRuta-Setup.exe"
+          $portableUrl = "https://github.com/$repo/releases/download/windows-latest/AuraRuta-Portable.exe"
+          $releaseUrl = "https://github.com/$repo/releases/tag/windows-latest"
+
+          if ((Test-Path 'README.md') -and -not (Select-String -Path 'README.md' -SimpleMatch $setupUrl -Quiet)) {
+            $content = Get-Content -Path 'README.md' -Raw -Encoding UTF8
+            $block = "### Descarga directa para Windows`n`n- **[Descargar AuraRuta-Setup.exe (Instalador)]($setupUrl)**`n- **[Descargar AuraRuta-Portable.exe (Sin instalación)]($portableUrl)**`n- [Ver Release de Windows]($releaseUrl)`n"
+            if ($content.Contains('<!-- AURARUTA_EXE_LINK -->')) {
+              $content = $content.Replace('<!-- AURARUTA_EXE_LINK -->', $block)
+            } else {
+              $content = $content.TrimEnd() + "`n`n" + $block
+            }
+            Set-Content -Path 'README.md' -Value $content -Encoding UTF8
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add README.md
+            git commit -m 'docs: agregar enlaces de descarga de AuraRuta Windows .exe [skip ci]'
+            git pull --rebase origin HEAD
+            git push origin HEAD
+          }

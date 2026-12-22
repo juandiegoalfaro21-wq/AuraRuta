@@ -14,6 +14,7 @@ import {
 import {
   replayLastSpoken,
   speakNavigation,
+  stopSpeaking,
   subscribeVoiceEvents,
   type VisemeTarget,
   VISEME_MAP,
@@ -39,6 +40,7 @@ interface SpeechRecognitionInstance {
   continuous: boolean;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
   onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
@@ -53,6 +55,7 @@ interface AvatarAssistantProps {
   onToggleMute: () => void;
   onClose: () => void;
   lastInstruction?: string;
+  onVoiceInput?: (spokenText: string) => string | void;
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -66,20 +69,27 @@ export function AvatarAssistant({
   onToggleMute,
   onClose,
   lastInstruction,
+  onVoiceInput,
 }: AvatarAssistantProps) {
   const [minimized, setMinimized] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [subtitle, setSubtitle] = useState(lastInstruction || 'Lista para guiarte en tu ruta.');
+  const [activeWord, setActiveWord] = useState('');
   const [listening, setListening] = useState(false);
   const [showTextBox, setShowTextBox] = useState(false);
   const [customText, setCustomText] = useState('');
   const [micNote, setMicNote] = useState<string | null>(null);
+  const [micRequesting, setMicRequesting] = useState(false);
+  const [micDenied, setMicDenied] = useState(false);
 
   // Refs for 60 fps zero-rerender facial animation
   const targetVisemeRef = useRef<VisemeTarget>(VISEME_MAP.rest);
   const speakingRef = useRef(false);
   const energyRef = useRef(0);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const listenTimeoutRef = useRef<number | null>(null);
+  const replyTimerRef = useRef<number | null>(null);
+  const gotResultRef = useRef(false);
 
   const headGroupRef = useRef<SVGGElement | null>(null);
   const torsoGroupRef = useRef<SVGGElement | null>(null);
@@ -115,6 +125,7 @@ export function AvatarAssistant({
       targetVisemeRef.current = ev.viseme;
       energyRef.current = ev.energy;
       setIsSpeaking(ev.speaking);
+      setActiveWord(ev.speaking ? ev.activeWord : '');
       if (ev.text) {
         setSubtitle(ev.text);
       }
@@ -365,27 +376,76 @@ export function AvatarAssistant({
     return () => cancelAnimationFrame(rafId);
   }, [visible, minimized]);
 
-  // Cleanup speech recognition on unmount
-  useEffect(() => {
-    return () => {
+  const stopListeningCleanly = useCallback((abort = false) => {
+    if (listenTimeoutRef.current !== null) {
+      window.clearTimeout(listenTimeoutRef.current);
+      listenTimeoutRef.current = null;
+    }
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
       try {
-        recognitionRef.current?.stop();
+        if (abort && typeof rec.abort === 'function') {
+          rec.abort();
+        } else {
+          rec.stop();
+        }
       } catch {
         // ignore
       }
-    };
+    }
+    setListening(false);
+    setMicRequesting(false);
   }, []);
+
+  // Cleanup speech recognition & pending reply timers on unmount or hide
+  useEffect(() => {
+    if (!visible || minimized) {
+      stopListeningCleanly(true);
+    }
+    return () => {
+      stopListeningCleanly(true);
+      if (replyTimerRef.current !== null) {
+        window.clearTimeout(replyTimerRef.current);
+        replyTimerRef.current = null;
+      }
+    };
+  }, [visible, minimized, stopListeningCleanly]);
+
+  const scheduleSpokenReply = useCallback(
+    (phrase: string) => {
+      if (replyTimerRef.current !== null) {
+        window.clearTimeout(replyTimerRef.current);
+        replyTimerRef.current = null;
+      }
+      setSubtitle(phrase);
+      // Small delay lets mobile OS release the microphone session before starting TTS (prevents audio freeze!)
+      replyTimerRef.current = window.setTimeout(() => {
+        replyTimerRef.current = null;
+        speakNavigation(phrase, volume, muted, true);
+      }, 180);
+    },
+    [volume, muted]
+  );
 
   const handleListenAndRepeat = useCallback(() => {
     setMicNote(null);
-    if (listening && recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore
-      }
-      setListening(false);
+    setMicDenied(false);
+
+    if (listening || recognitionRef.current) {
+      stopListeningCleanly(false);
+      setSubtitle(lastInstruction || 'Listo. Toca el micrófono cuando quieras hablar.');
       return;
+    }
+
+    // Stop active voice output FIRST so phone audio session doesn't deadlock with the microphone
+    stopSpeaking();
+    if (replyTimerRef.current !== null) {
+      window.clearTimeout(replyTimerRef.current);
+      replyTimerRef.current = null;
     }
 
     const win = window as unknown as {
@@ -394,55 +454,122 @@ export function AvatarAssistant({
     };
     const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
 
-    if (!Ctor) {
-      setShowTextBox(true);
-      setMicNote('Tu navegador no permite dictado por voz. Escribe aquí para que lo lea.');
+    // 1. Best path: invoke SpeechRecognition.start() SYNCHRONOUSLY inside the tap gesture.
+    // Calling getUserMedia() before SpeechRecognition causes audio deadlocks/freezes on iOS Safari & Android WebView!
+    if (Ctor) {
+      try {
+        const rec = new Ctor();
+        rec.lang =
+          typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('es')
+            ? navigator.language
+            : 'es-MX';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        rec.continuous = false;
+        gotResultRef.current = false;
+        recognitionRef.current = rec;
+
+        rec.onresult = (ev) => {
+          const transcript = ev.results?.[0]?.[0]?.transcript?.trim();
+          gotResultRef.current = true;
+          stopListeningCleanly(false);
+          if (transcript) {
+            const reply = onVoiceInput?.(transcript) || transcript;
+            scheduleSpokenReply(reply);
+          }
+        };
+
+        rec.onerror = (ev) => {
+          stopListeningCleanly(true);
+          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+            setMicDenied(true);
+            setMicNote('Permiso de micrófono bloqueado. Pulsa «Permitir micrófono» o usa texto.');
+            setSubtitle('Necesito permiso de micrófono para escucharte.');
+          } else if (ev.error === 'no-speech') {
+            setMicNote('No escuché tu voz. Toca el micrófono y habla cerca.');
+          } else if (ev.error === 'audio-capture') {
+            setMicNote('Micrófono ocupado o no disponible. Usa el botón de texto.');
+          } else if (ev.error !== 'aborted') {
+            setMicNote('No escuché con claridad. Intenta de nuevo.');
+          }
+        };
+
+        rec.onend = () => {
+          if (listenTimeoutRef.current !== null) {
+            window.clearTimeout(listenTimeoutRef.current);
+            listenTimeoutRef.current = null;
+          }
+          recognitionRef.current = null;
+          setListening(false);
+          if (!gotResultRef.current) {
+            setSubtitle((prev) =>
+              prev.startsWith('Te escucho')
+                ? lastInstruction || 'Lista para guiarte en tu ruta.'
+                : prev
+            );
+          }
+        };
+
+        setListening(true);
+        setSubtitle('Te escucho... dime qué necesitas');
+        rec.start();
+
+        // Safety timeout so the microphone can NEVER stay stuck or freeze the app
+        listenTimeoutRef.current = window.setTimeout(() => {
+          if (recognitionRef.current) {
+            stopListeningCleanly(true);
+            setMicNote('Se cerró el micrófono por tiempo. Toca para hablar de nuevo.');
+          }
+        }, 12000);
+      } catch {
+        stopListeningCleanly(true);
+        setShowTextBox(true);
+        setMicNote('No se pudo abrir el micrófono aquí. Escribe tu pregunta para responderte.');
+      }
       return;
     }
 
-    try {
-      const rec = new Ctor();
-      rec.lang = 'es-ES';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.continuous = false;
-      recognitionRef.current = rec;
+    // 2. Fallback when SpeechRecognition is unavailable: request permission cleanly with timeout and open text box
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      setMicRequesting(true);
+      setSubtitle('Solicitando permiso de micrófono...');
+      const timer = window.setTimeout(() => {
+        setMicRequesting(false);
+        setShowTextBox(true);
+        setMicNote('Tu navegador tardó demasiado. Escribe aquí para que Sofía te responda.');
+      }, 4500);
 
-      rec.onresult = (ev) => {
-        const transcript = ev.results?.[0]?.[0]?.transcript?.trim();
-        if (transcript) {
-          setSubtitle(transcript);
-          speakNavigation(transcript, volume, muted, true);
-        }
-      };
-
-      rec.onerror = (ev) => {
-        setListening(false);
-        if (ev.error === 'not-allowed') {
-          setMicNote('Permiso de micrófono denegado. Usa "Leer" para escribir.');
-        } else {
-          setMicNote('No escuché con claridad. Intenta de nuevo.');
-        }
-      };
-
-      rec.onend = () => {
-        setListening(false);
-      };
-
-      setListening(true);
-      setSubtitle('Te escucho...');
-      rec.start();
-    } catch {
-      setListening(false);
-      setMicNote('No se pudo activar el micrófono aquí.');
+      navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((stream) => {
+          window.clearTimeout(timer);
+          stream.getTracks().forEach((track) => track.stop());
+          setMicRequesting(false);
+          setShowTextBox(true);
+          setSubtitle('Permiso listo. Escribe aquí tu pregunta.');
+          setMicNote('Este navegador no incluye dictado directo; escribe y Sofía te responde en voz.');
+        })
+        .catch(() => {
+          window.clearTimeout(timer);
+          setMicRequesting(false);
+          setMicDenied(true);
+          setShowTextBox(true);
+          setMicNote('Permiso de micrófono no concedido. Puedes escribirle aquí mismo.');
+        });
+      return;
     }
-  }, [listening, volume, muted]);
+
+    setShowTextBox(true);
+    setMicNote('Tu navegador no admite micrófono. Escribe aquí para que Sofía te responda.');
+  }, [listening, lastInstruction, onVoiceInput, scheduleSpokenReply, stopListeningCleanly]);
 
   const handleSpeakCustomText = () => {
     const text = customText.trim();
     if (!text) return;
-    setSubtitle(text);
-    speakNavigation(text, volume, muted, true);
+    stopListeningCleanly(true);
+    const reply = onVoiceInput?.(text) || text;
+    setSubtitle(reply);
+    speakNavigation(reply, volume, muted, true);
     setCustomText('');
     setShowTextBox(false);
     setMicNote(null);
@@ -758,6 +885,18 @@ export function AvatarAssistant({
             </g>
           </svg>
 
+          {/* Live voice wave bars when actively speaking */}
+          {isSpeaking && (
+            <div
+              aria-hidden="true"
+              className="absolute bottom-2.5 left-2.5 h-6 px-2 rounded-lg bg-slate-950/60 backdrop-blur-md border border-sky-300/35 flex items-center gap-[3px]"
+            >
+              <span className="w-[3px] h-2.5 bg-sky-300 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+              <span className="w-[3px] h-4 bg-white rounded-full animate-bounce" style={{ animationDelay: '120ms' }} />
+              <span className="w-[3px] h-3 bg-sky-300 rounded-full animate-bounce" style={{ animationDelay: '240ms' }} />
+            </div>
+          )}
+
           {/* Compact Mute badge inside corner of portrait */}
           <button
             type="button"
@@ -769,15 +908,41 @@ export function AvatarAssistant({
           </button>
         </div>
 
-        {/* Live Subtitle */}
+        {/* Live Subtitle with real-time spoken word highlight */}
         <div className="px-3 pt-2 pb-1.5">
-          <p className="text-[11px] leading-snug text-slate-700 dark:text-slate-200 line-clamp-2 min-h-[2.4em]">
-            {subtitle}
+          <p className="text-[11px] leading-snug text-slate-700 dark:text-slate-200 line-clamp-3 min-h-[2.6em]">
+            {isSpeaking && activeWord
+              ? subtitle.split(/(\s+)/).map((tok, i) => {
+                  const cleanTok = tok.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ0-9]/g, '').toLowerCase();
+                  const cleanActive = activeWord.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ0-9]/g, '').toLowerCase();
+                  const match = cleanActive.length > 0 && cleanTok === cleanActive;
+                  return match ? (
+                    <span
+                      key={`${i}-${tok}`}
+                      className="text-sky-700 dark:text-sky-300 font-bold underline decoration-sky-400/70 underline-offset-2"
+                    >
+                      {tok}
+                    </span>
+                  ) : (
+                    <span key={`${i}-${tok}`}>{tok}</span>
+                  );
+                })
+              : subtitle}
           </p>
           {micNote && (
             <p className="text-[10px] text-amber-700 dark:text-amber-300 mt-1 leading-tight">
               {micNote}
             </p>
+          )}
+          {micDenied && (
+            <button
+              type="button"
+              onClick={() => void handleListenAndRepeat()}
+              className="btn-3d btn-3d-amber mt-1.5 w-full h-8 rounded-xl text-[10px] font-bold flex items-center justify-center gap-1"
+            >
+              <Mic className="w-3 h-3" />
+              Permitir micrófono
+            </button>
           )}
         </div>
 
@@ -809,7 +974,14 @@ export function AvatarAssistant({
         <div className="px-2.5 pb-2.5 flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => replayLastSpoken(volume, muted)}
+            onClick={() =>
+              replayLastSpoken(
+                volume,
+                muted,
+                lastInstruction ||
+                  'Hola, soy Sofía. Te iré repitiendo cada indicación de tu ruta y las alertas en vivo.'
+              )
+            }
             title="Repetir última indicación"
             className="btn-3d btn-3d-glass flex-1 h-9 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1"
           >
@@ -818,10 +990,11 @@ export function AvatarAssistant({
           </button>
           <button
             type="button"
-            onClick={handleListenAndRepeat}
+            disabled={micRequesting}
+            onClick={() => void handleListenAndRepeat()}
             title={listening ? 'Detener escucha' : 'Hablar para que repita'}
             aria-label={listening ? 'Detener micrófono' : 'Hablar para que repita'}
-            className={`btn-3d w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+            className={`btn-3d w-9 h-9 rounded-xl flex items-center justify-center shrink-0 disabled:opacity-70 ${
               listening ? 'btn-3d-amber' : 'btn-3d-primary'
             }`}
           >

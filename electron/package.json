@@ -1,0 +1,19 @@
+{
+  "name": "auraruta-desktop",
+  "productName": "AuraRuta",
+  "version": "2.0.1",
+  "description": "AuraRuta — Navegación GPS y Tráfico en Tiempo Real para Windows",
+  "author": "AuraRuta",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis portable --x64 --publish never",
+    "build:setup": "electron-builder --win nsis --x64 --publish never",
+    "build:portable": "electron-builder --win portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  }
+}

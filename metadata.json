@@ -1,6 +1,6 @@
 {
   "name": "AuraRuta",
   "description": "Navegación GPS en tiempo real con Liquid Glass, tráfico en vivo, alertas comunitarias de policías, radares y peligros, guía por voz y rutas inteligentes.",
-  "requestFramePermissions": ["geolocation"],
+  "requestFramePermissions": ["geolocation", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

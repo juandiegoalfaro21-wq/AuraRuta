@@ -267,7 +267,10 @@ export interface ComputedRouteOption {
   staticDurationMillis: number;
   steps: RouteStepSummary[];
   hasTollHint: boolean;
-  rawRoute: google.maps.routes.Route;
+  corridorLabel?: string;
+  rawRoute?: google.maps.routes.Route;
+  fallbackPath?: LatLngPoint[];
+  fallbackBounds?: { south: number; west: number; north: number; east: number };
 }
 
 /** Haversine distance in meters between two WGS84 points */
