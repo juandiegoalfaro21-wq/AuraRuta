@@ -10,6 +10,8 @@ import {
   type LatLngPoint,
   type RoadReport,
 } from '../types/auraruta';
+import { useLanguage } from '../lib/i18nContext';
+import type { I18nKey } from '../lib/i18n';
 
 interface ReportDetailCardProps {
   report: RoadReport;
@@ -43,9 +45,11 @@ export function ReportDetailCard({
   onClearOwn,
   onClose,
 }: ReportDetailCardProps) {
+  const { t } = useLanguage();
   const [busy, setBusy] = useState<'still' | 'not' | 'clear' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const meta = REPORT_CATALOG[report.type];
+  const repLabel = t(`rep_${report.type}` as I18nKey);
   const distanceMeters = userPosition
     ? haversineMeters(userPosition, { lat: report.lat, lng: report.lng })
     : null;
@@ -98,7 +102,7 @@ export function ReportDetailCard({
           </div>
           <div className="min-w-0">
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white leading-tight truncate">
-              {meta.label}
+              {repLabel}
             </h3>
             <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 flex items-center flex-wrap gap-1.5">
               <span>{formatRelativeAge(report.createdAtMs)}</span>
@@ -120,20 +124,20 @@ export function ReportDetailCard({
       {/* Distance & ETA inline metadata */}
       <div className="flex items-center gap-4 text-xs text-slate-700 dark:text-slate-300 border-y border-slate-900/8 dark:border-white/10 py-2.5">
         <div>
-          <span className="text-slate-500 dark:text-slate-400">Distancia </span>
+          <span className="text-slate-500 dark:text-slate-400">{t('distance')} </span>
           <span className="font-mono-num font-semibold text-slate-900 dark:text-white">
             {distanceMeters !== null ? formatDistance(distanceMeters) : '—'}
           </span>
         </div>
         <div>
-          <span className="text-slate-500 dark:text-slate-400">Aprox. </span>
+          <span className="text-slate-500 dark:text-slate-400">{t('approx')} </span>
           <span className="font-mono-num font-semibold text-slate-900 dark:text-white">
             {approxMinutes !== null ? `${approxMinutes} min` : '—'}
           </span>
         </div>
         {report.speedLimit && (
           <div>
-            <span className="text-slate-500 dark:text-slate-400">Límite </span>
+            <span className="text-slate-500 dark:text-slate-400">{t('speedLimit')} </span>
             <span className="font-mono-num font-semibold text-rose-600 dark:text-rose-400">
               {report.speedLimit} km/h
             </span>
@@ -172,7 +176,7 @@ export function ReportDetailCard({
           ) : (
             <Check className="w-4 h-4" />
           )}
-          <span>Sigue ahí</span>
+          <span>{t('stillThere')}</span>
           <span className="font-mono-num opacity-80">({report.stillThereCount})</span>
         </button>
 
@@ -189,7 +193,7 @@ export function ReportDetailCard({
           ) : (
             <ThumbsDown className="w-4 h-4" />
           )}
-          <span>Ya no está</span>
+          <span>{t('notThere')}</span>
           <span className="font-mono-num opacity-80">({report.notThereCount})</span>
         </button>
 

@@ -8,6 +8,8 @@ import {
   type LatLngPoint,
   type ReportType,
 } from '../types/auraruta';
+import { useLanguage } from '../lib/i18nContext';
+import type { I18nKey } from '../lib/i18n';
 
 interface ReportSheetProps {
   open: boolean;
@@ -46,6 +48,7 @@ export function ReportSheet({
   gpsHeading,
   onSubmitReport,
 }: ReportSheetProps) {
+  const { t } = useLanguage();
   const [selectedType, setSelectedType] = useState<ReportType | null>(null);
   const [useMapCenter, setUseMapCenter] = useState(!gpsPosition);
   const [note, setNote] = useState('');
@@ -145,12 +148,12 @@ export function ReportSheet({
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-900/8 dark:border-white/10">
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white leading-tight">
-              {selectedType ? REPORT_CATALOG[selectedType].label : 'Reportar en la vía'}
+              {selectedType ? t(`rep_${selectedType}` as I18nKey) : t('reportOnRoad')}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
               {selectedType
-                ? REPORT_CATALOG[selectedType].description
-                : 'Un toque para alertar en tiempo real a otros conductores'}
+                ? t(`rep_${selectedType}_desc` as I18nKey)
+                : t('reportSubtitle')}
             </p>
           </div>
           <button
@@ -171,7 +174,7 @@ export function ReportSheet({
           {!isSignedIn && (
             <div className="rounded-2xl p-3.5 bg-sky-500/12 border border-sky-500/25 flex items-center justify-between gap-3">
               <p className="text-xs text-slate-800 dark:text-sky-100 leading-snug">
-                Conecta tu cuenta de Google para publicar y confirmar alertas reales en vivo.
+                {t('connectGoogleToReport')}
               </p>
               <button
                 type="button"
@@ -179,7 +182,7 @@ export function ReportSheet({
                 className="btn-3d btn-3d-primary px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                Entrar
+                {t('signIn')}
               </button>
             </div>
           )}
@@ -197,7 +200,7 @@ export function ReportSheet({
               }`}
             >
               <Navigation className="w-3.5 h-3.5" />
-              Mi GPS actual
+              {t('myCurrentGps')}
             </button>
             <button
               type="button"
@@ -209,7 +212,7 @@ export function ReportSheet({
               }`}
             >
               <Crosshair className="w-3.5 h-3.5" />
-              Centro del mapa
+              {t('mapCenter')}
             </button>
           </div>
 
@@ -217,7 +220,7 @@ export function ReportSheet({
             <>
               <div>
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2.5">
-                  Reporte rápido (1 toque)
+                  {t('quickReport')}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {quickTypes.map((type) => {
@@ -232,7 +235,7 @@ export function ReportSheet({
                         style={{ background: meta.bgGradient }}
                       >
                         <ReportGlyph type={type} className="w-7 h-7" />
-                        <span className="text-xs font-bold whitespace-nowrap">{meta.shortLabel}</span>
+                        <span className="text-xs font-bold whitespace-nowrap">{t(`rep_${type}_short` as I18nKey)}</span>
                       </button>
                     );
                   })}
@@ -241,7 +244,7 @@ export function ReportSheet({
 
               <div>
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2.5">
-                  Más alertas en la vía
+                  {t('moreAlerts')}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {extraTypes.map((type) => {
@@ -261,7 +264,7 @@ export function ReportSheet({
                           <ReportGlyph type={type} className="w-4 h-4" />
                         </span>
                         <span className="text-xs font-semibold text-slate-900 dark:text-white leading-tight truncate">
-                          {meta.shortLabel}
+                          {t(`rep_${type}_short` as I18nKey)}
                         </span>
                       </button>
                     );
@@ -343,25 +346,25 @@ export function ReportSheet({
               </div>
 
               <div className="flex items-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedType(null);
-                    setError(null);
-                  }}
-                  className="btn-3d btn-3d-glass flex-1 h-12 rounded-2xl text-sm font-semibold"
-                >
-                  Volver
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void handleDetailedSubmit()}
-                  className="btn-3d btn-3d-primary flex-1 h-12 rounded-2xl text-sm font-semibold flex items-center justify-center gap-2"
-                >
-                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Publicar reporte
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedType(null);
+                      setError(null);
+                    }}
+                    className="btn-3d btn-3d-glass flex-1 h-12 rounded-2xl text-sm font-semibold"
+                  >
+                    {t('back')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleDetailedSubmit()}
+                    className="btn-3d btn-3d-primary flex-1 h-12 rounded-2xl text-sm font-semibold flex items-center justify-center gap-2"
+                  >
+                    {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {t('publishReport')}
+                  </button>
               </div>
             </div>
           )}

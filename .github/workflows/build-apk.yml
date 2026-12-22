@@ -192,21 +192,21 @@ jobs:
           print('AndroidManifest.xml actualizado correctamente para todos los dispositivos Android modernos.')
           PYEOF
 
-          # Configurar versión oficial v2.0.1 en Android Gradle
+          # Configurar versión oficial v3.1.0 en Android Gradle
           GRADLE_FILE="/tmp/cap-app/android/app/build.gradle"
           python3 - "$GRADLE_FILE" <<'PYEOF'
           import re, sys
           path = sys.argv[1]
           with open(path, 'r', encoding='utf-8') as f:
               txt = f.read()
-          txt = re.sub(r'versionCode\s+\d+', 'versionCode 20001', txt)
-          txt = re.sub(r'versionName\s+"[^"]*"', 'versionName "2.0.1"', txt)
+          txt = re.sub(r'versionCode\s+\d+', 'versionCode 30100', txt)
+          txt = re.sub(r'versionName\s+"[^"]*"', 'versionName "3.1.0"', txt)
           with open(path, 'w', encoding='utf-8') as f:
               f.write(txt)
-          print('Versión Android actualizada a v2.0.1 (versionCode 20001).')
+          print('Versión Android actualizada a v3.1.0 (versionCode 30100).')
           PYEOF
 
-          # Inyectar puente nativo Android TextToSpeech (window.AuraRutaTTS) para voz real en español dentro del APK
+          # Inyectar puente nativo Android TextToSpeech (window.AuraRutaTTS) multi-idioma dentro del APK
           MAIN_ACT="/tmp/cap-app/android/app/src/main/java/com/auraruta/app/MainActivity.java"
           mkdir -p "$(dirname "$MAIN_ACT")"
           cat <<'JAVAEOF' > "$MAIN_ACT"
@@ -234,6 +234,7 @@ jobs:
               private static final int PERMISSION_REQUEST_CODE = 2001;
               private TextToSpeech tts;
               private volatile boolean ttsReady = false;
+              private volatile String currentLangTag = "es-MX";
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
@@ -291,6 +292,53 @@ jobs:
                   }
               }
 
+              private Locale resolveLocale(String langTag) {
+                  if (langTag == null || langTag.trim().isEmpty()) {
+                      return new Locale("es", "MX");
+                  }
+                  String normalized = langTag.trim().replace('_', '-');
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                          Locale parsed = Locale.forLanguageTag(normalized);
+                          if (parsed != null && parsed.getLanguage() != null && !parsed.getLanguage().isEmpty() && !"und".equals(parsed.getLanguage())) {
+                              return parsed;
+                          }
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  String[] parts = normalized.split("-");
+                  if (parts.length >= 2) {
+                      return new Locale(parts[0], parts[1]);
+                  }
+                  return new Locale(parts[0]);
+              }
+
+              private boolean applyLanguage(String langTag) {
+                  if (langTag != null && !langTag.trim().isEmpty()) {
+                      currentLangTag = langTag.trim().replace('_', '-');
+                  }
+                  if (tts == null || !ttsReady) {
+                      return false;
+                  }
+                  try {
+                      Locale target = resolveLocale(currentLangTag);
+                      int res = tts.setLanguage(target);
+                      if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                          return true;
+                      }
+                      // Fallback to base language without region subtag (e.g., fr-FR -> fr)
+                      String baseLang = target.getLanguage();
+                      if (baseLang != null && !baseLang.isEmpty()) {
+                          int baseRes = tts.setLanguage(new Locale(baseLang));
+                          if (baseRes != TextToSpeech.LANG_MISSING_DATA && baseRes != TextToSpeech.LANG_NOT_SUPPORTED) {
+                              return true;
+                          }
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  return false;
+              }
+
               @Override
               public void onInit(int status) {
                   if (status == TextToSpeech.SUCCESS && tts != null) {
@@ -303,20 +351,23 @@ jobs:
                       } catch (Throwable ignored) {
                       }
 
-                      Locale[] candidates = new Locale[] {
-                          new Locale("es", "MX"),
-                          new Locale("es", "419"),
-                          new Locale("es", "US"),
-                          new Locale("es", "ES"),
-                          new Locale("es")
-                      };
-                      for (Locale loc : candidates) {
-                          int res = tts.setLanguage(loc);
-                          if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
-                              break;
+                      ttsReady = true;
+                      if (!applyLanguage(currentLangTag)) {
+                          Locale[] candidates = new Locale[] {
+                              new Locale("es", "MX"),
+                              new Locale("es", "419"),
+                              new Locale("es", "US"),
+                              new Locale("es", "ES"),
+                              new Locale("es"),
+                              Locale.getDefault()
+                          };
+                          for (Locale loc : candidates) {
+                              int res = tts.setLanguage(loc);
+                              if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                                  break;
+                              }
                           }
                       }
-                      ttsReady = true;
                   }
               }
 
@@ -340,11 +391,38 @@ jobs:
                   }
 
                   @JavascriptInterface
+                  public boolean setLanguage(String langTag) {
+                      if (langTag == null || langTag.trim().isEmpty()) return false;
+                      final String normalized = langTag.trim().replace('_', '-');
+                      currentLangTag = normalized;
+                      if (tts == null || !ttsReady) {
+                          return true;
+                      }
+                      runOnUiThread(() -> {
+                          try {
+                              applyLanguage(normalized);
+                          } catch (Throwable ignored) {
+                          }
+                      });
+                      return true;
+                  }
+
+                  @JavascriptInterface
                   public void speak(String text, double volume, double rate, double pitch) {
+                      speak(text, volume, rate, pitch, currentLangTag);
+                  }
+
+                  @JavascriptInterface
+                  public void speak(String text, double volume, double rate, double pitch, String langTag) {
                       if (text == null || text.trim().isEmpty()) return;
+                      final String resolvedTag = (langTag != null && !langTag.trim().isEmpty())
+                          ? langTag.trim().replace('_', '-')
+                          : currentLangTag;
+                      currentLangTag = resolvedTag;
                       runOnUiThread(() -> {
                           try {
                               if (tts == null || !ttsReady) return;
+                              applyLanguage(resolvedTag);
                               float safeVol = (float) Math.max(0.0, Math.min(1.0, volume));
                               float safeRate = (float) Math.max(0.65, Math.min(1.6, rate));
                               float safePitch = (float) Math.max(0.75, Math.min(1.35, pitch));
@@ -445,22 +523,23 @@ jobs:
       - name: Subir APK como Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AuraRuta-APK-v2.0.1
+          name: AuraRuta-APK-v3.1.0
           path: AuraRuta.apk
           retention-days: 90
 
       - name: Publicar APK en GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.1
-          name: AuraRuta Android v2.0.1
+          tag_name: v3.1.0
+          name: AuraRuta Android v3.1.0
           body: |
-            Instalador APK **AuraRuta v2.0.1** compilado automáticamente para Android.
+            Instalador APK **AuraRuta v3.1.0** compilado automáticamente para Android.
 
-            **Novedades v2.0.1:**
-            - Voz nativa real de Android (`TextToSpeech`) en español y tono de inicio/alerta al arrancar la ruta.
-            - Corrección del inicio de ruta en teléfonos y motor de respaldo de Google Maps.
-            - Mejora de micrófono y búsqueda real de rutas alternas por distintos lados.
+            **Novedades v3.1.0:**
+            - Selector global **Cambiar idioma** con **123 idiomas del mundo**: traduce toda la interfaz, los mapas e indicaciones de Google Maps, el micrófono y la voz hablada de Sofía (con soporte RTL).
+            - Puente nativo Android `TextToSpeech` multi-idioma (`setLanguage` dinámico) para que Sofía hable en cualquier idioma dentro del APK.
+            - Compatibilidad completa con teléfonos, plegables y tablets Android modernos.
+            - Inicio de ruta mejorado, tonos de alerta y búsqueda real de rutas alternas por distintos lados.
 
             Descarga **AuraRuta.apk**, ábrelo en tu teléfono y acepta permitir instalación de apps desconocidas si Android lo solicita.
           files: AuraRuta.apk

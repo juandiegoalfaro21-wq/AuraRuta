@@ -11,6 +11,7 @@ import {
   Crosshair,
   Filter,
   Flag,
+  Globe,
   Layers,
   Loader2,
   LogIn,
@@ -28,6 +29,7 @@ import { AuraLogo } from './components/AuraLogo';
 import { AvatarAssistant } from './components/AvatarAssistant';
 import { ChristmasOverlay } from './components/ChristmasOverlay';
 import { DrawerModal, type DrawerTab } from './components/DrawerModal';
+import { LanguageModal } from './components/LanguageModal';
 import { LocationModal, type CandidateLocation } from './components/LocationModal';
 import { LocationSetupPrompt } from './components/LocationSetupPrompt';
 import { ManeuverBanner } from './components/ManeuverBanner';
@@ -49,6 +51,8 @@ import {
   type RouteChangeIntent,
 } from './lib/routeScorer';
 import { playNavChime, speakNavigation, stopSpeaking } from './lib/voice';
+import { useLanguage } from './lib/i18nContext';
+import { translateTextLive, type I18nKey } from './lib/i18n';
 import {
   ALL_REPORT_TYPES,
   REPORT_CATALOG,
@@ -137,6 +141,7 @@ function MapCameraHelper({
 }
 
 export default function App() {
+  const { language, t } = useLanguage();
   // Tier 1 quota banner state (top-level so child unmount never hides it)
   const [quotaExceeded, setQuotaExceeded] = useState(false);
 
@@ -189,6 +194,7 @@ export default function App() {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('saved');
+  const [languageModalOpen, setLanguageModalOpen] = useState(false);
   const [showTrafficLayer, setShowTrafficLayer] = useState(true);
   const [manualSpeedLimit, setManualSpeedLimit] = useState<number | null>(null);
   const [avatarVisible, setAvatarVisible] = useState(false);
@@ -334,13 +340,15 @@ export default function App() {
     if (activeStepInfo.stepIndex === announcedStepIndexRef.current) return;
     announcedStepIndexRef.current = activeStepInfo.stepIndex;
     const dist = activeStepInfo.distanceMeters;
-    const prefix = dist && dist > 60 ? `En ${formatDistance(dist)}, ` : '';
+    const prefix = dist && dist > 60 ? t('inDistance', { d: formatDistance(dist) }) : '';
     speakNavigation(
       `${prefix}${activeStepInfo.step.instruction}`,
       preferences.voiceVolume,
-      preferences.voiceMuted
+      preferences.voiceMuted,
+      false,
+      language.speechLang
     );
-  }, [isNavigating, activeStepInfo, preferences.voiceVolume, preferences.voiceMuted]);
+  }, [isNavigating, activeStepInfo, preferences.voiceVolume, preferences.voiceMuted, language.speechLang, t]);
 
   // Proximity alert detector for community police, radar, hazards, accidents, etc.
   useEffect(() => {
@@ -373,14 +381,16 @@ export default function App() {
       announcedReportIdsRef.current[closest.report.id] = true;
       const distText = formatDistance(closest.distanceMeters);
       playNavChime('alert', preferences.voiceVolume, preferences.voiceMuted);
+      const phrase = t(`rep_${closest.report.type}_voice` as I18nKey);
       speakNavigation(
-        `${REPORT_CATALOG[closest.report.type].voicePhrase} A ${distText}.`,
+        t('reportAtDistance', { phrase, d: distText }),
         preferences.voiceVolume,
         preferences.voiceMuted,
-        true
+        true,
+        language.speechLang
       );
     }
-  }, [geo.position, reports, visibleTypes, preferences.alertRadiusMeters, preferences.voiceVolume, preferences.voiceMuted]);
+  }, [geo.position, reports, visibleTypes, preferences.alertRadiusMeters, preferences.voiceVolume, preferences.voiceMuted, language.speechLang, t]);
 
   // Trip elapsed seconds & estimated fuel saved
   const tripElapsedSeconds =
@@ -417,16 +427,16 @@ export default function App() {
 
   const handleStartNavigation = useCallback(() => {
     if (!destination) {
-      showToast('Primero elige un destino arriba.');
+      showToast(t('chooseDestFirst'));
       return;
     }
     if (!originPoint) {
-      showToast('Agrega tu ubicación o activa el GPS para iniciar.');
+      showToast(t('addLocationToStart'));
       setLocationModalOpen(true);
       return;
     }
     if (!activeRoute) {
-      showToast('Espera un segundo mientras termina de calcular la ruta.');
+      showToast(t('waitForRoute'));
       setRouteRefreshToken((c) => c + 1);
       return;
     }
@@ -442,23 +452,24 @@ export default function App() {
     setAvatarVisible(true);
     setFollowGps(true);
     setRecenterSignal((c) => c + 1);
-    showToast(`Ruta iniciada hacia ${destination.label}`);
+    showToast(t('routeStartedToast', { dest: destination.label }));
 
     // Instant chime guarantees audible confirmation even while TTS initializes inside APK
     playNavChime('start', preferences.voiceVolume, preferences.voiceMuted);
 
-    const first = activeRoute.steps[0]?.instruction;
+    const first = activeRoute.steps[0]?.instruction ?? '';
     try {
       speakNavigation(
-        `Iniciando ruta hacia ${destination.label}. ${first ?? ''}`,
+        t('startingRouteSpeech', { dest: destination.label, step: first }),
         preferences.voiceVolume,
         preferences.voiceMuted,
-        true
+        true,
+        language.speechLang
       );
     } catch {
       // Never block starting navigation if TTS throws on mobile WebView
     }
-  }, [activeRoute, activeStepInfo.stepIndex, destination, originPoint, geo, preferences.voiceVolume, preferences.voiceMuted, showToast]);
+  }, [activeRoute, activeStepInfo.stepIndex, destination, originPoint, geo, preferences.voiceVolume, preferences.voiceMuted, language.speechLang, showToast, t]);
 
   const handleFinishNavigation = useCallback(async () => {
     stopSpeaking();
@@ -755,13 +766,38 @@ export default function App() {
     ]
   );
 
+  const speakLocalized = useCallback(
+    (spanishOrLocalizedText: string, priority = true) => {
+      if (language.code === 'es' || language.code.startsWith('es-')) {
+        speakNavigation(
+          spanishOrLocalizedText,
+          preferences.voiceVolume,
+          preferences.voiceMuted,
+          priority,
+          language.speechLang
+        );
+        return;
+      }
+      void translateTextLive(spanishOrLocalizedText, language.code).then((translated) => {
+        speakNavigation(
+          translated,
+          preferences.voiceVolume,
+          preferences.voiceMuted,
+          priority,
+          language.speechLang
+        );
+      });
+    },
+    [language.code, language.speechLang, preferences.voiceVolume, preferences.voiceMuted]
+  );
+
   const handleFindAnotherRouteClick = useCallback(() => {
     if (!destination || !originPoint) return;
     const reply = handleSofiaVoiceInput('búscame otra ruta por otro lado');
     if (reply) {
-      speakNavigation(reply, preferences.voiceVolume, preferences.voiceMuted, true);
+      speakLocalized(reply, true);
     }
-  }, [destination, originPoint, handleSofiaVoiceInput, preferences.voiceVolume, preferences.voiceMuted]);
+  }, [destination, originPoint, handleSofiaVoiceInput, speakLocalized]);
 
   const handleVoiceRoutesResult = useCallback(
     (mergedRoutes: ComputedRouteOption[], req: VoiceSearchRequest): number | null => {
@@ -806,9 +842,11 @@ export default function App() {
           pending.currentAvoidHits
         );
         showToast(
-          `Nueva ruta${choice.route.corridorLabel ? ` (${choice.route.corridorLabel})` : ''}: ${choice.route.summary}`
+          t('routeSwitchedToast', {
+            summary: `${choice.route.corridorLabel ? `(${choice.route.corridorLabel}) ` : ''}${choice.route.summary}`,
+          })
         );
-        speakNavigation(speech, preferences.voiceVolume, preferences.voiceMuted, true);
+        speakLocalized(speech, true);
         return choice.index;
       }
 
@@ -828,21 +866,21 @@ export default function App() {
       }
 
       pendingVoiceRerouteRef.current = null;
-      const honestMsg = `Revisé por varios lados, pero Google Maps solo encuentra esta vía disponible hacia ${destination?.label || 'tu destino'} en este momento.`;
-      showToast('Solo hay una ruta real disponible aquí.');
-      speakNavigation(honestMsg, preferences.voiceVolume, preferences.voiceMuted, true);
+      const honestMsg = t('onlyOneRouteSpeech', { dest: destination?.label || '' });
+      showToast(t('onlyOneRouteToast'));
+      speakNavigation(honestMsg, preferences.voiceVolume, preferences.voiceMuted, true, language.speechLang);
       return null;
     },
-    [reports, destination?.label, preferences.voiceVolume, preferences.voiceMuted, showToast]
+    [reports, destination?.label, preferences.voiceVolume, preferences.voiceMuted, language.speechLang, speakLocalized, showToast, t]
   );
 
   const handleVoiceRoutesError = useCallback(() => {
     if (!pendingVoiceRerouteRef.current) return;
     pendingVoiceRerouteRef.current = null;
-    const msg = 'No pude consultar rutas alternas en este momento. Intenta de nuevo en unos segundos.';
-    showToast('Error al buscar ruta alterna.');
-    speakNavigation(msg, preferences.voiceVolume, preferences.voiceMuted, true);
-  }, [preferences.voiceVolume, preferences.voiceMuted, showToast]);
+    const msg = t('routeAltErrorSpeech');
+    showToast(msg);
+    speakNavigation(msg, preferences.voiceVolume, preferences.voiceMuted, true, language.speechLang);
+  }, [preferences.voiceVolume, preferences.voiceMuted, language.speechLang, showToast, t]);
 
   const handleOpenLocationModal = useCallback(
     (autoDetectWhenEmpty = true) => {
@@ -913,7 +951,7 @@ export default function App() {
   return (
     <APIProvider
       apiKey={MAPS_API_KEY}
-      language="es"
+      language={language.mapsLang}
       libraries={['marker', 'places', 'routes', 'geocoding']}
     >
       <div className="relative h-full w-full overflow-hidden bg-slate-200 dark:bg-slate-950 select-none">
@@ -968,6 +1006,7 @@ export default function App() {
               showTrafficLayer={showTrafficLayer}
               isDark={isDark}
               isNavigating={isNavigating}
+              mapsLang={language.mapsLang}
               onRoutesComputed={(list, notice) => {
                 setRoutes(list);
                 setRouteNotice(notice);
@@ -1093,8 +1132,16 @@ export default function App() {
                   <div className="flex lg:hidden items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setLanguageModalOpen(true)}
+                      aria-label={t('changeLanguage')}
+                      className="min-w-[36px] min-h-[36px] rounded-xl bg-sky-500/16 text-sky-700 dark:text-sky-300 flex items-center justify-center"
+                    >
+                      <Globe className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openDrawer('privacy')}
-                      aria-label="Privacidad: Protegido"
+                      aria-label={t('protected')}
                       className="min-w-[36px] min-h-[36px] rounded-xl bg-emerald-500/16 text-emerald-700 dark:text-emerald-300 flex items-center justify-center"
                     >
                       <ShieldCheck className="w-4 h-4" />
@@ -1102,7 +1149,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => openDrawer('copilot')}
-                      aria-label="IA — Próximamente"
+                      aria-label={t('aiSoon')}
                       className="min-w-[36px] min-h-[36px] rounded-xl bg-sky-500/16 text-sky-700 dark:text-sky-300 flex items-center justify-center"
                     >
                       <Sparkles className="w-4 h-4" />
@@ -1110,7 +1157,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => openDrawer('saved')}
-                      aria-label="Abrir menú"
+                      aria-label={t('openMenu')}
                       className="min-w-[36px] min-h-[36px] rounded-xl bg-slate-900/6 dark:bg-white/10 text-slate-800 dark:text-white flex items-center justify-center"
                     >
                       <Menu className="w-4 h-4" />
@@ -1154,15 +1201,24 @@ export default function App() {
             )}
           </div>
 
-          {/* Right Zone (Desktop): Privacy Shield, Copilot AI, Account */}
+          {/* Right Zone (Desktop): Language, Privacy Shield, Copilot AI, Account */}
           <div className="hidden lg:flex items-center gap-2 pointer-events-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setLanguageModalOpen(true)}
+              className="btn-3d btn-3d-glass h-11 px-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap"
+            >
+              <Globe className="w-4 h-4" />
+              <span>{language.nativeName}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => openDrawer('privacy')}
               className="btn-3d btn-3d-glass h-11 px-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
             >
               <ShieldCheck className="w-4 h-4" />
-              Protegido
+              {t('protected')}
             </button>
 
             <button
@@ -1171,7 +1227,7 @@ export default function App() {
               className="btn-3d btn-3d-glass h-11 px-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
-              IA — Próximamente
+              {t('aiSoon')}
             </button>
 
             {user ? (
@@ -1192,7 +1248,7 @@ export default function App() {
                     {(user.displayName?.[0] || 'U').toUpperCase()}
                   </span>
                 )}
-                <span>{user.displayName?.split(' ')[0] || 'Cuenta'}</span>
+                <span>{user.displayName?.split(' ')[0] || t('account')}</span>
               </button>
             ) : (
               <button
@@ -1201,7 +1257,7 @@ export default function App() {
                 className="btn-3d btn-3d-primary h-11 px-4 rounded-2xl flex items-center gap-2 text-xs font-semibold whitespace-nowrap"
               >
                 <LogIn className="w-4 h-4" />
-                Entrar
+                {t('signIn')}
               </button>
             )}
           </div>
@@ -1300,10 +1356,11 @@ export default function App() {
                 onClick={() => {
                   setAvatarVisible(true);
                   speakNavigation(
-                    'Hola, soy Sofía. Cuando inicies tu ruta te iré repitiendo cada giro y alerta en voz alta.',
+                    t('sofiaGreeting'),
                     preferences.voiceVolume,
                     preferences.voiceMuted,
-                    true
+                    true,
+                    language.speechLang
                   );
                 }}
                 className="liquid-glass-strong glass-sheen h-10 pl-1.5 pr-3 rounded-2xl flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-transform"
@@ -1312,7 +1369,7 @@ export default function App() {
                   S
                 </span>
                 <span className="text-xs font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                  Sofía · Voz
+                  {t('sofiaChip')}
                 </span>
               </button>
             </div>
@@ -1354,7 +1411,7 @@ export default function App() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-                    Ruta hacia
+                    {t('routeTo')}
                   </div>
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
                     {destination.label}
@@ -1542,7 +1599,7 @@ export default function App() {
                     className="btn-3d btn-3d-glass h-12 px-3.5 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 text-slate-800 dark:text-white disabled:opacity-60"
                   >
                     <RouteIcon className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                    Otra ruta
+                    {t('otherRoute')}
                   </button>
                   <button
                     type="button"
@@ -1550,7 +1607,7 @@ export default function App() {
                     className="btn-3d btn-3d-primary flex-1 h-12 rounded-2xl text-sm font-bold flex items-center justify-center gap-2"
                   >
                     <Navigation className="w-4.5 h-4.5 fill-white" />
-                    Iniciar ruta
+                    {t('startRoute')}
                   </button>
                 </div>
               )}
@@ -1707,19 +1764,19 @@ export default function App() {
                 onClick={() => void handleFinishNavigation()}
                 className="btn-3d btn-3d-amber px-4 py-2.5 rounded-2xl text-xs font-bold whitespace-nowrap min-h-[42px]"
               >
-                Finalizar
+                {t('finishRoute')}
               </button>
             </div>
           )}
 
-          {/* Bottom-right: Prominent 3D Reportar Button */}
+          {/* Bottom-right: Prominent 3D Report Button */}
           <button
             type="button"
             onClick={() => setReportSheetOpen(true)}
             className="btn-3d btn-3d-amber h-[58px] px-5 rounded-3xl flex items-center gap-2 text-sm font-bold pointer-events-auto shrink-0 shadow-2xl"
           >
             <Plus className="w-5 h-5" strokeWidth={2.8} />
-            <span>Reportar</span>
+            <span>{t('report')}</span>
           </button>
         </div>
 
@@ -1821,9 +1878,70 @@ export default function App() {
             handleOpenLocationModal(false);
           }}
           onOpenLocationModal={() => handleOpenLocationModal(true)}
+          onOpenLanguageModal={() => {
+            setDrawerOpen(false);
+            setLanguageModalOpen(true);
+          }}
           onClearLocalData={() => {
             clearLocalData();
             showToast('Datos locales borrados.');
+          }}
+        />
+
+        {/* Global 120+ Language Switcher Modal */}
+        <LanguageModal
+          open={languageModalOpen}
+          onClose={() => setLanguageModalOpen(false)}
+          onSelected={(lang) => {
+            showToast(t('languageUpdated', { lang: lang.nativeName }));
+            const welcomeByLang =
+              lang.code.startsWith('en')
+                ? 'Language switched to English. Voice guidance and route alerts are now in English.'
+                : lang.code.startsWith('pt')
+                ? 'Idioma alterado para português. A voz e os alertas estão prontos.'
+                : lang.code.startsWith('fr')
+                ? 'Langue changée en français. Le guidage vocal est prêt.'
+                : lang.code.startsWith('de')
+                ? 'Sprache auf Deutsch geändert. Sprachführung ist bereit.'
+                : lang.code.startsWith('it')
+                ? 'Lingua cambiata in italiano. La guida vocale è pronta.'
+                : lang.code.startsWith('zh')
+                ? '语言已切换为中文。语音导航已准备好。'
+                : lang.code.startsWith('ja')
+                ? '言語を日本語に変更しました。音声案内が準備できました。'
+                : lang.code.startsWith('ko')
+                ? '언어가 한국어로 변경되었습니다. 음성 안내가 준비되었습니다.'
+                : lang.code.startsWith('ar')
+                ? 'تم تغيير اللغة إلى العربية. التوجيه الصوتي جاهز.'
+                : lang.code.startsWith('ru')
+                ? 'Язык изменён на русский. Голосовые подсказки готовы.'
+                : lang.code.startsWith('hi')
+                ? 'भाषा हिंदी में बदल गई है। वॉयस नेविगेशन तैयार है।'
+                : lang.code.startsWith('es')
+                ? 'Idioma cambiado a español. La voz y las alertas están listas.'
+                : null;
+            if (welcomeByLang) {
+              speakNavigation(
+                welcomeByLang,
+                preferences.voiceVolume,
+                preferences.voiceMuted,
+                true,
+                lang.speechLang
+              );
+            } else {
+              void translateTextLive(
+                `Language switched to ${lang.name}. Voice guidance and alerts are now ready.`,
+                lang.code
+              ).then((msg) => {
+                speakNavigation(
+                  msg,
+                  preferences.voiceVolume,
+                  preferences.voiceMuted,
+                  true,
+                  lang.speechLang
+                );
+              });
+            }
           }}
         />
 
@@ -1849,7 +1967,7 @@ export default function App() {
             setLocationModalOpen(false);
             setLocationPreviewPoint(null);
             setPickingLocationOnMap(true);
-            showToast('Toca cualquier punto del mapa para elegir tu ubicación.');
+            showToast(t('pickOnMapBanner'));
           }}
           onSaveCandidate={(cand) => {
             geo.saveConfirmedLocation(cand.point, cand.label, cand.source, cand.accuracyMeters);

@@ -19,6 +19,8 @@ import {
   type VisemeTarget,
   VISEME_MAP,
 } from '../lib/voice';
+import { useLanguage } from '../lib/i18nContext';
+import { translateTextLive } from '../lib/i18n';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -71,9 +73,10 @@ export function AvatarAssistant({
   lastInstruction,
   onVoiceInput,
 }: AvatarAssistantProps) {
+  const { language, t } = useLanguage();
   const [minimized, setMinimized] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [subtitle, setSubtitle] = useState(lastInstruction || 'Lista para guiarte en tu ruta.');
+  const [subtitle, setSubtitle] = useState(lastInstruction || t('sofiaReady'));
   const [activeWord, setActiveWord] = useState('');
   const [listening, setListening] = useState(false);
   const [showTextBox, setShowTextBox] = useState(false);
@@ -111,12 +114,12 @@ export function AvatarAssistant({
   const lipHighlightRef = useRef<SVGPathElement | null>(null);
   const voiceRingRef = useRef<HTMLDivElement | null>(null);
 
-  // Keep subtitle synced when new instruction arrives while idle
+  // Keep subtitle synced when new instruction arrives or language changes while idle
   useEffect(() => {
-    if (lastInstruction && !isSpeaking) {
-      setSubtitle(lastInstruction);
+    if (!isSpeaking) {
+      setSubtitle(lastInstruction || t('sofiaReady'));
     }
-  }, [lastInstruction, isSpeaking]);
+  }, [lastInstruction, isSpeaking, t]);
 
   // Subscribe to real voice + viseme lip-sync events
   useEffect(() => {
@@ -416,19 +419,35 @@ export function AvatarAssistant({
   }, [visible, minimized, stopListeningCleanly]);
 
   const scheduleSpokenReply = useCallback(
-    (phrase: string) => {
+    (phrase: string, shouldTranslate = false) => {
       if (replyTimerRef.current !== null) {
         window.clearTimeout(replyTimerRef.current);
         replyTimerRef.current = null;
       }
-      setSubtitle(phrase);
-      // Small delay lets mobile OS release the microphone session before starting TTS (prevents audio freeze!)
-      replyTimerRef.current = window.setTimeout(() => {
-        replyTimerRef.current = null;
-        speakNavigation(phrase, volume, muted, true);
-      }, 180);
+      const speechLang = language.speechLang;
+      const langCode = language.code;
+      const needsLiveTranslate =
+        shouldTranslate && !langCode.toLowerCase().startsWith('es');
+
+      const speakFinal = (textToSpeak: string) => {
+        setSubtitle(textToSpeak);
+        // Small delay lets mobile OS release the microphone session before starting TTS (prevents audio freeze!)
+        replyTimerRef.current = window.setTimeout(() => {
+          replyTimerRef.current = null;
+          speakNavigation(textToSpeak, volume, muted, true, speechLang);
+        }, 180);
+      };
+
+      if (needsLiveTranslate) {
+        setSubtitle(phrase);
+        void translateTextLive(phrase, langCode)
+          .then((translated) => speakFinal(translated || phrase))
+          .catch(() => speakFinal(phrase));
+      } else {
+        speakFinal(phrase);
+      }
     },
-    [volume, muted]
+    [volume, muted, language.code, language.speechLang]
   );
 
   const handleListenAndRepeat = useCallback(() => {
@@ -437,7 +456,7 @@ export function AvatarAssistant({
 
     if (listening || recognitionRef.current) {
       stopListeningCleanly(false);
-      setSubtitle(lastInstruction || 'Listo. Toca el micrófono cuando quieras hablar.');
+      setSubtitle(lastInstruction || t('sofiaReady'));
       return;
     }
 
@@ -459,10 +478,7 @@ export function AvatarAssistant({
     if (Ctor) {
       try {
         const rec = new Ctor();
-        rec.lang =
-          typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('es')
-            ? navigator.language
-            : 'es-MX';
+        rec.lang = language.speechLang;
         rec.interimResults = false;
         rec.maxAlternatives = 1;
         rec.continuous = false;
@@ -474,8 +490,9 @@ export function AvatarAssistant({
           gotResultRef.current = true;
           stopListeningCleanly(false);
           if (transcript) {
-            const reply = onVoiceInput?.(transcript) || transcript;
-            scheduleSpokenReply(reply);
+            const returned = onVoiceInput?.(transcript);
+            const reply = returned || transcript;
+            scheduleSpokenReply(reply, Boolean(returned));
           }
         };
 
@@ -483,14 +500,14 @@ export function AvatarAssistant({
           stopListeningCleanly(true);
           if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
             setMicDenied(true);
-            setMicNote('Permiso de micrófono bloqueado. Pulsa «Permitir micrófono» o usa texto.');
-            setSubtitle('Necesito permiso de micrófono para escucharte.');
+            setMicNote(t('micBlocked'));
+            setSubtitle(t('micBlocked'));
           } else if (ev.error === 'no-speech') {
-            setMicNote('No escuché tu voz. Toca el micrófono y habla cerca.');
+            setMicNote(t('micNoSpeech'));
           } else if (ev.error === 'audio-capture') {
-            setMicNote('Micrófono ocupado o no disponible. Usa el botón de texto.');
+            setMicNote(t('micBusy'));
           } else if (ev.error !== 'aborted') {
-            setMicNote('No escuché con claridad. Intenta de nuevo.');
+            setMicNote(t('micRetry'));
           }
         };
 
@@ -503,28 +520,26 @@ export function AvatarAssistant({
           setListening(false);
           if (!gotResultRef.current) {
             setSubtitle((prev) =>
-              prev.startsWith('Te escucho')
-                ? lastInstruction || 'Lista para guiarte en tu ruta.'
-                : prev
+              prev === t('listenPrompt') ? lastInstruction || t('sofiaReady') : prev
             );
           }
         };
 
         setListening(true);
-        setSubtitle('Te escucho... dime qué necesitas');
+        setSubtitle(t('listenPrompt'));
         rec.start();
 
         // Safety timeout so the microphone can NEVER stay stuck or freeze the app
         listenTimeoutRef.current = window.setTimeout(() => {
           if (recognitionRef.current) {
             stopListeningCleanly(true);
-            setMicNote('Se cerró el micrófono por tiempo. Toca para hablar de nuevo.');
+            setMicNote(t('micTimeout'));
           }
         }, 12000);
       } catch {
         stopListeningCleanly(true);
         setShowTextBox(true);
-        setMicNote('No se pudo abrir el micrófono aquí. Escribe tu pregunta para responderte.');
+        setMicNote(t('micUnavailable'));
       }
       return;
     }
@@ -532,11 +547,11 @@ export function AvatarAssistant({
     // 2. Fallback when SpeechRecognition is unavailable: request permission cleanly with timeout and open text box
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       setMicRequesting(true);
-      setSubtitle('Solicitando permiso de micrófono...');
+      setSubtitle(t('listenPrompt'));
       const timer = window.setTimeout(() => {
         setMicRequesting(false);
         setShowTextBox(true);
-        setMicNote('Tu navegador tardó demasiado. Escribe aquí para que Sofía te responda.');
+        setMicNote(t('micUnavailable'));
       }, 4500);
 
       navigator.mediaDevices
@@ -546,30 +561,45 @@ export function AvatarAssistant({
           stream.getTracks().forEach((track) => track.stop());
           setMicRequesting(false);
           setShowTextBox(true);
-          setSubtitle('Permiso listo. Escribe aquí tu pregunta.');
-          setMicNote('Este navegador no incluye dictado directo; escribe y Sofía te responde en voz.');
+          setSubtitle(t('writePlaceholder'));
+          setMicNote(t('micUnavailable'));
         })
         .catch(() => {
           window.clearTimeout(timer);
           setMicRequesting(false);
           setMicDenied(true);
           setShowTextBox(true);
-          setMicNote('Permiso de micrófono no concedido. Puedes escribirle aquí mismo.');
+          setMicNote(t('micBlocked'));
         });
       return;
     }
 
     setShowTextBox(true);
-    setMicNote('Tu navegador no admite micrófono. Escribe aquí para que Sofía te responda.');
-  }, [listening, lastInstruction, onVoiceInput, scheduleSpokenReply, stopListeningCleanly]);
+    setMicNote(t('micUnavailable'));
+  }, [listening, lastInstruction, language.speechLang, onVoiceInput, scheduleSpokenReply, stopListeningCleanly, t]);
 
   const handleSpeakCustomText = () => {
     const text = customText.trim();
     if (!text) return;
     stopListeningCleanly(true);
-    const reply = onVoiceInput?.(text) || text;
-    setSubtitle(reply);
-    speakNavigation(reply, volume, muted, true);
+    const returned = onVoiceInput?.(text);
+    const reply = returned || text;
+    const needsLiveTranslate =
+      Boolean(returned) && !language.code.toLowerCase().startsWith('es');
+    const speechLang = language.speechLang;
+    if (needsLiveTranslate) {
+      setSubtitle(reply);
+      void translateTextLive(reply, language.code)
+        .then((translated) => {
+          const out = translated || reply;
+          setSubtitle(out);
+          speakNavigation(out, volume, muted, true, speechLang);
+        })
+        .catch(() => speakNavigation(reply, volume, muted, true, speechLang));
+    } else {
+      setSubtitle(reply);
+      speakNavigation(reply, volume, muted, true, speechLang);
+    }
     setCustomText('');
     setShowTextBox(false);
     setMicNote(null);
@@ -593,7 +623,7 @@ export function AvatarAssistant({
             )}
           </span>
           <span className="text-xs font-bold text-slate-900 dark:text-white whitespace-nowrap">
-            Sofía · Voz
+            {t('sofiaChip')}
           </span>
           <ChevronDown className="w-4 h-4 text-slate-500" />
         </button>
@@ -608,10 +638,10 @@ export function AvatarAssistant({
         <div className="flex items-center justify-between px-3 pt-2.5 pb-1.5">
           <div className="min-w-0">
             <div className="font-display text-xs font-bold text-slate-900 dark:text-white leading-none truncate">
-              Sofía
+              {t('sofiaName')}
             </div>
             <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              {listening ? 'Escuchando...' : isSpeaking ? 'Hablando...' : 'Asistente de ruta'}
+              {listening ? t('listening') : isSpeaking ? t('speaking') : t('routeAssistant')}
             </div>
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
@@ -901,7 +931,7 @@ export function AvatarAssistant({
           <button
             type="button"
             onClick={onToggleMute}
-            aria-label={muted ? 'Activar voz' : 'Silenciar voz'}
+            aria-label={muted ? t('unmuteVoice') : t('muteVoice')}
             className="absolute bottom-2 right-2 w-8 h-8 rounded-xl bg-slate-950/60 backdrop-blur-md border border-white/25 text-white flex items-center justify-center hover:bg-slate-900/80 transition-colors"
           >
             {muted ? <VolumeX className="w-4 h-4 text-slate-300" /> : <Volume2 className="w-4 h-4 text-sky-300" />}
@@ -913,8 +943,8 @@ export function AvatarAssistant({
           <p className="text-[11px] leading-snug text-slate-700 dark:text-slate-200 line-clamp-3 min-h-[2.6em]">
             {isSpeaking && activeWord
               ? subtitle.split(/(\s+)/).map((tok, i) => {
-                  const cleanTok = tok.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ0-9]/g, '').toLowerCase();
-                  const cleanActive = activeWord.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ0-9]/g, '').toLowerCase();
+                  const cleanTok = tok.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+                  const cleanActive = activeWord.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
                   const match = cleanActive.length > 0 && cleanTok === cleanActive;
                   return match ? (
                     <span
@@ -941,7 +971,7 @@ export function AvatarAssistant({
               className="btn-3d btn-3d-amber mt-1.5 w-full h-8 rounded-xl text-[10px] font-bold flex items-center justify-center gap-1"
             >
               <Mic className="w-3 h-3" />
-              Permitir micrófono
+              {t('allowMic')}
             </button>
           )}
         </div>
@@ -956,13 +986,13 @@ export function AvatarAssistant({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleSpeakCustomText();
               }}
-              placeholder="Escribe para leer..."
+              placeholder={t('writePlaceholder')}
               className="flex-1 min-w-0 h-8 px-2.5 rounded-xl bg-white/75 dark:bg-slate-900/75 border border-slate-900/12 dark:border-white/15 text-[11px] text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500/45"
             />
             <button
               type="button"
               onClick={handleSpeakCustomText}
-              aria-label="Leer texto"
+              aria-label={t('repeat')}
               className="btn-3d btn-3d-primary w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
             >
               <Send className="w-3.5 h-3.5" />
@@ -978,15 +1008,14 @@ export function AvatarAssistant({
               replayLastSpoken(
                 volume,
                 muted,
-                lastInstruction ||
-                  'Hola, soy Sofía. Te iré repitiendo cada indicación de tu ruta y las alertas en vivo.'
+                lastInstruction || t('sofiaGreeting')
               )
             }
-            title="Repetir última indicación"
+            title={t('repeat')}
             className="btn-3d btn-3d-glass flex-1 h-9 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1"
           >
             <RotateCcw className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-            Repetir
+            {t('repeat')}
           </button>
           <button
             type="button"

@@ -107,7 +107,7 @@ jobs:
       - name: Subir instalador y portable como Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AuraRuta-Windows-EXE-v2.0.1
+          name: AuraRuta-Windows-EXE-v3.1.0
           path: |
             AuraRuta-Setup.exe
             AuraRuta-Portable.exe
@@ -117,14 +117,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-latest
-          name: AuraRuta Windows v2.0.1 (.exe)
+          name: AuraRuta Windows v3.1.0 (.exe)
           body: |
-            Ejecutables de escritorio de **AuraRuta v2.0.1** compilados automáticamente para Windows 10 y Windows 11 (x64) con Electron.
+            Ejecutables de escritorio de **AuraRuta v3.1.0** compilados automáticamente para Windows 10 y Windows 11 (x64) con Electron.
 
             - **`AuraRuta-Setup.exe`** — Instalador clásico (elige carpeta, crea acceso directo en Escritorio y Menú Inicio).
             - **`AuraRuta-Portable.exe`** — Versión portable (no requiere instalación; abre con doble clic).
 
-            **Novedades v2.0.1 (Windows):**
+            **Novedades v3.1.0 (Windows):**
+            - Selector global **Cambiar idioma** con **123 idiomas del mundo**: traduce toda la interfaz, los mapas e indicaciones de Google Maps, el reconocimiento de micrófono y la voz hablada de Sofía (con soporte RTL).
             - Ventana adaptable y escalado nítido para pantallas 1080p, 1440p, 4K, ultrawide y configuraciones multimonitor (atajo `F11` para pantalla completa).
             - Aceleración gráfica WebGL/Direct3D 11 optimizada para GPUs modernas dedicadas e integradas, altas tasas de refresco y pantallas táctiles.
             - Audio y guía de voz inmediatos sin bloqueos, continuidad en segundo plano y recuperación automática ante reinicios del controlador gráfico.

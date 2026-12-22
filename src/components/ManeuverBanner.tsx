@@ -8,6 +8,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { formatDistance, type RouteStepSummary } from '../types/auraruta';
+import { useLanguage } from '../lib/i18nContext';
 
 interface ManeuverBannerProps {
   step: RouteStepSummary | null;
@@ -39,6 +40,7 @@ export function ManeuverBanner({
   voiceMuted,
   onToggleMute,
 }: ManeuverBannerProps) {
+  const { t } = useLanguage();
   if (!step) return null;
 
   return (
@@ -57,7 +59,7 @@ export function ManeuverBanner({
       <button
         type="button"
         onClick={onToggleMute}
-        aria-label={voiceMuted ? 'Activar voz' : 'Silenciar voz'}
+        aria-label={voiceMuted ? t('unmuteVoice') : t('muteVoice')}
         className="btn-3d btn-3d-glass w-11 h-11 rounded-2xl flex items-center justify-center shrink-0"
       >
         {voiceMuted ? (

@@ -30,6 +30,7 @@ interface RouteControllerProps {
   showTrafficLayer: boolean;
   isDark: boolean;
   isNavigating?: boolean;
+  mapsLang?: string;
   onRoutesComputed: (routes: ComputedRouteOption[], notice: string | null) => void;
   onRouteLoading: (loading: boolean) => void;
   onRouteError: (error: string | null) => void;
@@ -150,7 +151,8 @@ function computeWithDirectionsFallback(
   avoidHighways: boolean,
   avoidFerries: boolean,
   viaPoint?: LatLngPoint,
-  corridorLabel?: string
+  corridorLabel?: string,
+  mapsLang = 'es'
 ): Promise<ComputedRouteOption[]> {
   return new Promise((resolve, reject) => {
     if (typeof google === 'undefined' || !google.maps?.DirectionsService) {
@@ -167,7 +169,7 @@ function computeWithDirectionsFallback(
       avoidTolls,
       avoidHighways,
       avoidFerries,
-      language: 'es',
+      language: mapsLang,
       ...(viaPoint
         ? {
             waypoints: [{ location: viaPoint, stopover: false }],
@@ -308,6 +310,7 @@ export function RouteController({
   showTrafficLayer,
   isDark,
   isNavigating = false,
+  mapsLang = 'es',
   onRoutesComputed,
   onRouteLoading,
   onRouteError,
@@ -453,7 +456,7 @@ export function RouteController({
 
     const currentOrigin = originRef.current;
     const currentDest = destRef.current;
-    const configKey = `${destKey}:${vehicleMode}:${avoidTolls}:${avoidHighways}:${avoidFerries}:${refreshToken}`;
+    const configKey = `${destKey}:${vehicleMode}:${avoidTolls}:${avoidHighways}:${avoidFerries}:${mapsLang}:${refreshToken}`;
     const configChanged = lastConfigKeyRef.current !== configKey;
 
     // Never cancel or reset an active trip route due to live GPS drift/jitter!
@@ -486,7 +489,7 @@ export function RouteController({
         destination: currentDest,
         travelMode: mode,
         computeAlternativeRoutes: true,
-        language: 'es',
+        language: mapsLang,
         ...(modifiersAllowed
           ? {
               routingPreference: 'TRAFFIC_AWARE',
@@ -607,7 +610,10 @@ export function RouteController({
           vehicleMode,
           avoidTolls,
           avoidHighways,
-          avoidFerries
+          avoidFerries,
+          undefined,
+          undefined,
+          mapsLang
         ),
         12000
       );
@@ -665,6 +671,7 @@ export function RouteController({
     avoidTolls,
     avoidHighways,
     avoidFerries,
+    mapsLang,
     refreshToken,
   ]);
 
@@ -726,7 +733,7 @@ export function RouteController({
         travelMode: mode,
         computeAlternativeRoutes: !viaPoint,
         ...(viaPoint ? { intermediates: [{ location: viaPoint, via: true }] } : {}),
-        language: 'es',
+        language: mapsLang,
         ...(modifiersAllowed
           ? {
               routingPreference: 'TRAFFIC_AWARE',
@@ -785,7 +792,8 @@ export function RouteController({
             req.avoidHighways,
             req.avoidFerries,
             viaPoint,
-            corridorLabel
+            corridorLabel,
+            mapsLang
           ),
           12000
         );
@@ -858,7 +866,7 @@ export function RouteController({
     return () => {
       cancelled = true;
     };
-  }, [voiceSearchRequest, map, routesLib, vehicleMode]);
+  }, [voiceSearchRequest, map, routesLib, vehicleMode, mapsLang]);
 
   useEffect(() => {
     return () => {

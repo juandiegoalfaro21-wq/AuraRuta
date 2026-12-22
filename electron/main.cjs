@@ -184,7 +184,7 @@ function createMainWindow(startUrl) {
     minWidth: 900,
     minHeight: 600,
     center: true,
-    title: 'AuraRuta v2.0.1 — Navegación GPS y Tráfico en Tiempo Real',
+    title: 'AuraRuta v3.1.0 — Navegación GPS y Tráfico en Tiempo Real',
     backgroundColor: '#0b1220',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,

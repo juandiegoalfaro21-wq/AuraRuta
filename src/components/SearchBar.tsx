@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import { Briefcase, Home, Loader2, MapPin, Search, X } from 'lucide-react';
 import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
+import { useLanguage } from '../lib/i18nContext';
 import type { FavoritePlace, LatLngPoint } from '../types/auraruta';
 
 export interface SelectedDestination {
@@ -25,6 +26,7 @@ export function SearchBar({
   onSelectDestination,
   onClearDestination,
 }: SearchBarProps) {
+  const { t } = useLanguage();
   const placesLib = useMapsLibrary('places');
   const [query, setQuery] = useState(selectedDestination?.label ?? '');
   const [open, setOpen] = useState(false);
@@ -101,8 +103,8 @@ export function SearchBar({
             setQuery(e.target.value);
             setOpen(true);
           }}
-          placeholder="Buscar dirección o lugar..."
-          aria-label="Buscar destino"
+          placeholder={t('searchPlaceholder')}
+          aria-label={t('searchLabel')}
           className="w-full bg-transparent border-0 outline-none text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 min-w-0"
         />
         {(query || selectedDestination) && (
@@ -114,7 +116,7 @@ export function SearchBar({
               onClearDestination();
               setOpen(false);
             }}
-            aria-label="Limpiar destino"
+            aria-label={t('clearDestination')}
             className="min-w-[34px] min-h-[34px] rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
           >
             <X className="w-4 h-4" />
@@ -165,13 +167,13 @@ export function SearchBar({
 
           {error && (
             <div className="p-4 text-sm text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3">
-              <span>No se pudo consultar el buscador de lugares.</span>
+              <span>{t('searchError')}</span>
               <button
                 type="button"
                 onClick={retry}
                 className="btn-3d btn-3d-glass px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap"
               >
-                Reintentar
+                {t('retry')}
               </button>
             </div>
           )}
@@ -210,13 +212,13 @@ export function SearchBar({
 
           {!error && !isLoading && query.trim().length >= 2 && suggestions.length === 0 && (
             <div className="p-4 text-xs text-slate-600 dark:text-slate-400 text-center">
-              Sin coincidencias para "{query.trim()}".
+              {t('noMatches', { q: query.trim() })}
             </div>
           )}
 
           {!error && query.trim().length < 2 && !homeFav && !workFav && (
             <div className="p-4 text-xs text-slate-600 dark:text-slate-400">
-              Escribe al menos 2 letras para buscar direcciones reales o toca un punto en el mapa.
+              {t('searchHint')}
             </div>
           )}
         </div>

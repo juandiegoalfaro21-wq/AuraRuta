@@ -1,6 +1,6 @@
-# AuraRuta v2.0.1 — Navegación GPS y Tráfico en Tiempo Real
+# AuraRuta v3.1.0 — Navegación GPS y Tráfico en Tiempo Real
 
-**Versión actual: `v2.0.1` (Android y Windows)** — Incluye voz nativa real de Android (`TextToSpeech`), tonos de confirmación de inicio y alertas, inicio de ruta corregido con motor de respaldo de Google Maps, búsqueda real de rutas alternas por distintos lados, compatibilidad ampliada con dispositivos Android modernos (teléfonos, plegables y tablets) y con computadoras Windows 10/11 modernas (1080p/1440p/4K, escalado DPI, altas tasas de refresco, pantallas táctiles y aceleración gráfica Direct3D 11/WebGL).
+**Versión actual: `v3.1.0` (Android y Windows)** — Incluye selector global **Cambiar idioma** con **123 idiomas del mundo** (cambia menús, mapa e indicaciones de Google Maps, micrófono y voz hablada de Sofía al instante, con soporte RTL), voz nativa real multi-idioma de Android (`TextToSpeech`), tonos de confirmación de inicio y alertas, inicio de ruta corregido con motor de respaldo de Google Maps, búsqueda real de rutas alternas por distintos lados, compatibilidad ampliada con dispositivos Android modernos (teléfonos, plegables y tablets) y con computadoras Windows 10/11 modernas (1080p/1440p/4K, escalado DPI, altas tasas de refresco, pantallas táctiles y aceleración gráfica Direct3D 11/WebGL).
 
 ## 📲 Descargar e instalar AuraRuta en Android (APK)
 

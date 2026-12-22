@@ -41,7 +41,8 @@ export interface VoiceStateEvent {
 }
 
 interface NativeAndroidTTSBridge {
-  speak?: (text: string, volume: number, rate: number, pitch: number) => void;
+  speak?: (text: string, volume: number, rate: number, pitch: number, lang?: string) => void;
+  setLanguage?: (lang: string) => boolean;
   stop?: () => void;
   isReady?: () => boolean;
 }
@@ -51,6 +52,7 @@ type VoiceListener = (event: VoiceStateEvent) => void;
 const listeners = new Set<VoiceListener>();
 let lastSpokenText = '';
 let currentText = '';
+let currentVoiceLang = 'es-MX';
 let isCurrentlySpeaking = false;
 let phonemeTimers: number[] = [];
 let safetyTimer: number | null = null;
@@ -63,6 +65,23 @@ function getNativeAndroidTTS(): NativeAndroidTTSBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { AuraRutaTTS?: NativeAndroidTTSBridge }).AuraRutaTTS;
   return bridge && typeof bridge.speak === 'function' ? bridge : null;
+}
+
+export function setVoiceLanguage(speechLang: string): void {
+  const clean = (speechLang || 'es-MX').trim();
+  currentVoiceLang = clean;
+  const nativeTts = getNativeAndroidTTS();
+  if (nativeTts && typeof nativeTts.setLanguage === 'function') {
+    try {
+      nativeTts.setLanguage(clean);
+    } catch {
+      // ignore if native bridge fails to switch locale
+    }
+  }
+}
+
+export function getVoiceLanguage(): string {
+  return currentVoiceLang;
 }
 
 function getOrCreateAudioContext(): AudioContext | null {
@@ -208,7 +227,15 @@ function buildWordVisemes(word: string): VisemeShape[] {
       seq.push(shape);
     }
   }
-  return seq.length > 0 ? seq : ['rest'];
+  // Smooth fallback cadence for non-Latin scripts (Arabic, Chinese, Japanese, Korean, Hindi, Cyrillic, Thai, etc.)
+  if (seq.length === 0) {
+    const cycle: VisemeShape[] = ['a', 'e', 'o', 'mbp', 'i', 'u'];
+    const steps = Math.max(2, Math.min(6, cleaned.length));
+    for (let i = 0; i < steps; i++) {
+      seq.push(cycle[(i + cleaned.charCodeAt(i % cleaned.length)) % cycle.length]);
+    }
+  }
+  return seq;
 }
 
 function scheduleWordVisemes(
@@ -284,19 +311,26 @@ function finishSpeech(utteranceId: number): void {
   });
 }
 
-function pickSpanishVoice(): SpeechSynthesisVoice | undefined {
+function pickVoiceForLanguage(targetLang: string): SpeechSynthesisVoice | undefined {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return undefined;
   const voices = window.speechSynthesis.getVoices();
-  const esVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('es'));
-  if (esVoices.length === 0) return undefined;
+  if (voices.length === 0) return undefined;
 
-  const preferredNames = /monica|paulina|lucia|sofia|sabina|helena|elena|camila|mia|paloma|google español/i;
+  const normTarget = targetLang.toLowerCase().replace('_', '-');
+  const baseLang = normTarget.split('-')[0];
+
+  const exactMatches = voices.filter((v) => v.lang.toLowerCase().replace('_', '-') === normTarget);
+  const baseMatches = voices.filter((v) => v.lang.toLowerCase().replace('_', '-').startsWith(baseLang));
+  const pool = exactMatches.length > 0 ? exactMatches : baseMatches;
+  if (pool.length === 0) return undefined;
+
+  const preferredFemaleOrNatural =
+    /google|natural|neural|online|microsoft aria|microsoft jenny|samantha|monica|paulina|lucia|sofia|sabina|helena|elena|camila|mia|paloma|amelie|katja|kyoko|yuna|ting|mei|hoda|zoya|irina|maria/i;
+
   return (
-    esVoices.find((v) => preferredNames.test(v.name)) ||
-    esVoices.find((v) => v.lang.toLowerCase().startsWith('es-419')) ||
-    esVoices.find((v) => v.lang.toLowerCase().startsWith('es-mx')) ||
-    esVoices.find((v) => v.lang.toLowerCase().startsWith('es-es')) ||
-    esVoices[0]
+    pool.find((v) => preferredFemaleOrNatural.test(v.name)) ||
+    pool.find((v) => !v.localService) ||
+    pool[0]
   );
 }
 
@@ -316,7 +350,8 @@ export function speakNavigation(
   text: string,
   volume: number,
   muted: boolean,
-  priority = false
+  priority = false,
+  langOverride?: string
 ): void {
   const cleanText = text.trim();
   if (!cleanText) return;
@@ -337,8 +372,9 @@ export function speakNavigation(
 
   const clampedVolume = Math.min(1, Math.max(0, volume));
   const rate = 1.02;
+  const targetLang = (langOverride || currentVoiceLang || 'es-MX').trim();
 
-  // 1. Primary inside Android APK: Native Android TextToSpeech JS bridge (always audible!)
+  // 1. Primary inside Android APK: Native Android TextToSpeech JS bridge (always audible in target language!)
   const nativeTts = getNativeAndroidTTS();
   if (nativeTts) {
     clearTimers();
@@ -359,7 +395,10 @@ export function speakNavigation(
       if (priority) {
         nativeTts.stop?.();
       }
-      nativeTts.speak?.(cleanText, clampedVolume, rate, 1.02);
+      if (typeof nativeTts.setLanguage === 'function') {
+        nativeTts.setLanguage(targetLang);
+      }
+      nativeTts.speak?.(cleanText, clampedVolume, rate, 1.02, targetLang);
     } catch {
       // Fall through to visual lip-sync timing
     }
@@ -401,15 +440,15 @@ export function speakNavigation(
     isCurrentlySpeaking = true;
 
     const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.lang = 'es-MX';
+    utterance.lang = targetLang;
     utterance.volume = clampedVolume;
     utterance.rate = rate;
     utterance.pitch = 1.04;
 
-    const spanishVoice = pickSpanishVoice();
-    if (spanishVoice) {
-      utterance.voice = spanishVoice;
-      utterance.lang = spanishVoice.lang;
+    const matchedVoice = pickVoiceForLanguage(targetLang);
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
+      utterance.lang = matchedVoice.lang;
     }
 
     emit({

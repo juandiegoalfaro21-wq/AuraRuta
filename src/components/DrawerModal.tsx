@@ -8,6 +8,7 @@ import {
   Filter,
   Fuel,
   Gauge,
+  Globe,
   Home,
   Lock,
   LogIn,
@@ -29,10 +30,11 @@ import {
 import type { User } from 'firebase/auth';
 import { ReportGlyph, VehicleGlyph } from './ReportIcon';
 import { speakNavigation } from '../lib/voice';
+import { useLanguage } from '../lib/i18nContext';
+import type { I18nKey } from '../lib/i18n';
 import {
   ALL_REPORT_TYPES,
   REPORT_CATALOG,
-  VEHICLE_META,
   formatDistance,
   formatDuration,
   formatRelativeAge,
@@ -89,16 +91,17 @@ interface DrawerModalProps {
   onToggleGpsPause: () => void;
   onResetSavedLocation: () => void;
   onOpenLocationModal: () => void;
+  onOpenLanguageModal: () => void;
   onClearLocalData: () => void;
 }
 
-const TABS: Array<{ id: DrawerTab; label: string; icon: typeof Bookmark }> = [
-  { id: 'saved', label: 'Guardados', icon: Bookmark },
-  { id: 'filters', label: 'Filtros', icon: Filter },
-  { id: 'stats', label: 'Viaje', icon: BarChart3 },
-  { id: 'settings', label: 'Ajustes', icon: Settings },
-  { id: 'privacy', label: 'Privacidad', icon: ShieldCheck },
-  { id: 'copilot', label: 'IA', icon: Sparkles },
+const TABS: Array<{ id: DrawerTab; labelKey: I18nKey; icon: typeof Bookmark }> = [
+  { id: 'saved', labelKey: 'tab_saved', icon: Bookmark },
+  { id: 'filters', labelKey: 'tab_filters', icon: Filter },
+  { id: 'stats', labelKey: 'tab_stats', icon: BarChart3 },
+  { id: 'settings', labelKey: 'tab_settings', icon: Settings },
+  { id: 'privacy', labelKey: 'tab_privacy', icon: ShieldCheck },
+  { id: 'copilot', labelKey: 'tab_copilot', icon: Sparkles },
 ];
 
 export function DrawerModal({
@@ -138,8 +141,10 @@ export function DrawerModal({
   onToggleGpsPause,
   onResetSavedLocation,
   onOpenLocationModal,
+  onOpenLanguageModal,
   onClearLocalData,
 }: DrawerModalProps) {
+  const { language, t } = useLanguage();
   const [favCategory, setFavCategory] = useState<'home' | 'work' | 'saved'>('home');
   const [favLabel, setFavLabel] = useState('');
   const [savingFav, setSavingFav] = useState(false);
@@ -184,17 +189,17 @@ export function DrawerModal({
         {/* Header */}
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-900/8 dark:border-white/10">
           <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white leading-tight">
-            {activeTab === 'saved' && 'Favoritos e historial'}
-            {activeTab === 'filters' && 'Filtros de mapa y alertas'}
-            {activeTab === 'stats' && 'Estadísticas del viaje'}
-            {activeTab === 'settings' && 'Ajustes y audio'}
-            {activeTab === 'privacy' && 'Privacidad y seguridad'}
-            {activeTab === 'copilot' && 'Modo copiloto'}
+            {activeTab === 'saved' && t('hdr_saved')}
+            {activeTab === 'filters' && t('hdr_filters')}
+            {activeTab === 'stats' && t('hdr_stats')}
+            {activeTab === 'settings' && t('hdr_settings')}
+            {activeTab === 'privacy' && t('hdr_privacy')}
+            {activeTab === 'copilot' && t('hdr_copilot')}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar menú"
+            aria-label={t('close')}
             className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
           >
             <X className="w-5 h-5" />
@@ -203,14 +208,14 @@ export function DrawerModal({
 
         {/* Navigation tabs */}
         <div className="px-4 py-2.5 flex items-center gap-1 overflow-x-auto glass-scroll border-b border-slate-900/8 dark:border-white/10">
-          {TABS.map((t) => {
-            const Icon = t.icon;
-            const active = activeTab === t.id;
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
             return (
               <button
-                key={t.id}
+                key={tab.id}
                 type="button"
-                onClick={() => onTabChange(t.id)}
+                onClick={() => onTabChange(tab.id)}
                 className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 min-h-[38px] transition-all ${
                   active
                     ? 'btn-3d btn-3d-primary'
@@ -218,7 +223,7 @@ export function DrawerModal({
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
-                {t.label}
+                {t(tab.labelKey)}
               </button>
             );
           })}
@@ -232,7 +237,7 @@ export function DrawerModal({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    Guardar ubicación actual o destino
+                    {t('saveCurrentOrDest')}
                   </h3>
                   {!user && (
                     <button
@@ -240,7 +245,7 @@ export function DrawerModal({
                       onClick={() => void onSignIn()}
                       className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline"
                     >
-                      Sincronizar con Google
+                      {t('syncGoogle')}
                     </button>
                   )}
                 </div>
@@ -248,9 +253,9 @@ export function DrawerModal({
                 <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-900/6 dark:bg-white/8">
                   {(
                     [
-                      { id: 'home', label: 'Casa', icon: Home },
-                      { id: 'work', label: 'Trabajo', icon: Briefcase },
-                      { id: 'saved', label: 'Sitio', icon: MapPin },
+                      { id: 'home', label: t('home'), icon: Home },
+                      { id: 'work', label: t('work'), icon: Briefcase },
+                      { id: 'saved', label: t('place'), icon: MapPin },
                     ] as const
                   ).map((cat) => {
                     const Icon = cat.icon;
@@ -277,7 +282,7 @@ export function DrawerModal({
                   maxLength={60}
                   value={favLabel}
                   onChange={(e) => setFavLabel(e.target.value)}
-                  placeholder="Nombre personalizado (opcional)"
+                  placeholder={t('customNamePlaceholder')}
                   className="w-full h-10 px-3.5 rounded-xl bg-white/70 dark:bg-slate-900/70 border border-slate-900/12 dark:border-white/15 text-sm text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500/45"
                 />
 
@@ -295,7 +300,7 @@ export function DrawerModal({
                     }}
                     className="btn-3d btn-3d-glass flex-1 h-10 rounded-xl text-xs font-semibold disabled:opacity-45"
                   >
-                    {gpsPosition ? 'Guardar mi GPS' : 'Agregar ubicación GPS'}
+                    {gpsPosition ? t('saveMyGps') : t('addGpsLocation')}
                   </button>
                   <button
                     type="button"
@@ -303,14 +308,14 @@ export function DrawerModal({
                     onClick={() => void handleSaveCurrent('dest')}
                     className="btn-3d btn-3d-primary flex-1 h-10 rounded-xl text-xs font-semibold disabled:opacity-45"
                   >
-                    Guardar destino
+                    {t('saveDest')}
                   </button>
                 </div>
               </div>
 
               <div className="space-y-2 border-t border-slate-900/8 dark:border-white/10 pt-4">
                 <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                  Lugares favoritos ({favorites.length})
+                  {t('favoritePlaces', { n: favorites.length })}
                 </h3>
                 {favorites.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
@@ -431,10 +436,10 @@ export function DrawerModal({
               <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-900/5 dark:bg-white/6">
                 <div>
                   <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Capa de tráfico en vivo
+                    {t('liveTrafficLayer')}
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Congestión vial real proporcionada por el mapa
+                    {t('liveTrafficDesc')}
                   </div>
                 </div>
                 <button
@@ -444,13 +449,13 @@ export function DrawerModal({
                     showTrafficLayer ? 'btn-3d-emerald' : 'btn-3d-glass'
                   }`}
                 >
-                  {showTrafficLayer ? 'Activa' : 'Oculta'}
+                  {showTrafficLayer ? t('active') : t('hidden')}
                 </button>
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                  Alertas comunitarias visibles
+                  {t('visibleAlerts')}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -458,7 +463,7 @@ export function DrawerModal({
                     onClick={() => onSetAllReportTypes(true)}
                     className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline"
                   >
-                    Mostrar todas
+                    {t('showAll')}
                   </button>
                   <span className="text-slate-400">·</span>
                   <button
@@ -466,7 +471,7 @@ export function DrawerModal({
                     onClick={() => onSetAllReportTypes(false)}
                     className="text-xs font-semibold text-slate-600 dark:text-slate-400 hover:underline"
                   >
-                    Ocultar todas
+                    {t('hideAll')}
                   </button>
                 </div>
               </div>
@@ -521,23 +526,23 @@ export function DrawerModal({
             <div className="space-y-5">
               <div>
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2.5">
-                  {isNavigating ? 'Viaje en curso' : 'Sesión actual'}
+                  {isNavigating ? t('tripInProgress') : t('currentSession')}
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-2xl p-4 bg-slate-900/5 dark:bg-white/6 space-y-1">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">Velocidad promedio</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">{t('avgSpeed')}</div>
                     <div className="font-mono-num text-2xl font-bold text-slate-900 dark:text-white">
                       {avgSpeedKmh} <span className="text-xs font-medium text-slate-500">km/h</span>
                     </div>
                   </div>
                   <div className="rounded-2xl p-4 bg-slate-900/5 dark:bg-white/6 space-y-1">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">Distancia recorrida</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">{t('distTraveled')}</div>
                     <div className="font-mono-num text-2xl font-bold text-slate-900 dark:text-white">
                       {formatDistance(tripDistanceMeters)}
                     </div>
                   </div>
                   <div className="rounded-2xl p-4 bg-slate-900/5 dark:bg-white/6 space-y-1">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">Tiempo de viaje</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">{t('tripTime')}</div>
                     <div className="font-mono-num text-2xl font-bold text-slate-900 dark:text-white">
                       {tripElapsedSeconds > 0 ? formatDuration(tripElapsedSeconds) : '0 min'}
                     </div>
@@ -545,7 +550,7 @@ export function DrawerModal({
                   <div className="rounded-2xl p-4 bg-emerald-500/10 border border-emerald-500/20 space-y-1">
                     <div className="text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                       <Fuel className="w-3.5 h-3.5" />
-                      Ahorro estimado
+                      {t('estFuelSaved')}
                     </div>
                     <div className="font-mono-num text-2xl font-bold text-emerald-700 dark:text-emerald-300">
                       {currentFuelSavedLiters.toFixed(2)} <span className="text-xs font-medium">L</span>
@@ -556,7 +561,7 @@ export function DrawerModal({
 
               <div className="border-t border-slate-900/8 dark:border-white/10 pt-4 space-y-2.5">
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                  Vehículo activo
+                  {t('activeVehicle')}
                 </div>
                 <div className="grid grid-cols-4 gap-2">
                   {(['auto', 'moto', 'bici', 'pie'] as VehicleMode[]).map((mode) => {
@@ -571,7 +576,7 @@ export function DrawerModal({
                         }`}
                       >
                         <VehicleGlyph mode={mode} className="w-5 h-5" />
-                        {VEHICLE_META[mode].label}
+                        {t(`veh_${mode}` as I18nKey)}
                       </button>
                     );
                   })}
@@ -580,10 +585,10 @@ export function DrawerModal({
 
               <div className="border-t border-slate-900/8 dark:border-white/10 pt-4 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
                 <span>
-                  Acumulado histórico: <strong className="font-mono-num text-slate-900 dark:text-white">{formatDistance(totalHistoryDistance)}</strong>
+                  {t('totalHistory')} <strong className="font-mono-num text-slate-900 dark:text-white">{formatDistance(totalHistoryDistance)}</strong>
                 </span>
                 <span>
-                  Ahorro total: <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">{totalHistoryFuel.toFixed(2)} L</strong>
+                  {t('totalSaved')} <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">{totalHistoryFuel.toFixed(2)} L</strong>
                 </span>
               </div>
             </div>
@@ -592,17 +597,41 @@ export function DrawerModal({
           {/* SETTINGS TAB */}
           {activeTab === 'settings' && (
             <div className="space-y-5">
+              {/* Language Selector Card */}
+              <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-sky-500/12 border border-sky-500/25">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center shrink-0">
+                    <Globe className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {t('appLanguage')}
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                      {language.nativeName} · {t('appLanguageDesc')}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenLanguageModal()}
+                  className="btn-3d btn-3d-primary px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 min-h-[40px] whitespace-nowrap"
+                >
+                  {t('change')}
+                </button>
+              </div>
+
               {/* Theme mode */}
-              <div className="space-y-2">
+              <div className="space-y-2 border-t border-slate-900/8 dark:border-white/10 pt-4">
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                  Apariencia del mapa y paneles
+                  {t('appearance')}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: 'auto', label: 'Auto', icon: SunMoon },
-                      { id: 'light', label: 'Día', icon: Sun },
-                      { id: 'dark', label: 'Noche', icon: Moon },
+                      { id: 'auto', label: t('themeAuto'), icon: SunMoon },
+                      { id: 'light', label: t('themeLight'), icon: Sun },
+                      { id: 'dark', label: t('themeDark'), icon: Moon },
                     ] as Array<{ id: ThemeMode; label: string; icon: typeof Sun }>
                   ).map((item) => {
                     const Icon = item.icon;
@@ -627,17 +656,17 @@ export function DrawerModal({
               <div className="space-y-2.5 border-t border-slate-900/8 dark:border-white/10 pt-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    Volumen interno de voz
+                    {t('voiceVolume')}
                   </span>
                   <span className="font-mono-num text-xs font-bold text-slate-900 dark:text-white">
-                    {preferences.voiceMuted ? 'Silencio' : `${Math.round(preferences.voiceVolume * 100)}%`}
+                    {preferences.voiceMuted ? t('muted') : `${Math.round(preferences.voiceVolume * 100)}%`}
                   </span>
                 </div>
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={() => void onUpdatePreferences({ voiceMuted: !preferences.voiceMuted })}
-                    aria-label={preferences.voiceMuted ? 'Activar voz' : 'Silenciar voz'}
+                    aria-label={preferences.voiceMuted ? t('unmuteVoice') : t('muteVoice')}
                     className="btn-3d btn-3d-glass w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
                   >
                     {preferences.voiceMuted ? (
@@ -662,15 +691,16 @@ export function DrawerModal({
                     type="button"
                     onClick={() =>
                       speakNavigation(
-                        'AuraRuta activo. Indicaciones por voz y alertas de policías configuradas.',
+                        t('voiceTestPhrase'),
                         preferences.voiceVolume,
                         false,
-                        true
+                        true,
+                        language.speechLang
                       )
                     }
                     className="btn-3d btn-3d-glass px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap min-h-[40px]"
                   >
-                    Probar
+                    {t('testVoice')}
                   </button>
                 </div>
               </div>
@@ -722,13 +752,13 @@ export function DrawerModal({
               {/* Route modifiers */}
               <div className="space-y-2 border-t border-slate-900/8 dark:border-white/10 pt-4">
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  Preferencias de ruta
+                  {t('routePrefs')}
                 </div>
                 {(
                   [
-                    { key: 'avoidTolls', label: 'Evitar peajes' },
-                    { key: 'avoidHighways', label: 'Evitar autopistas' },
-                    { key: 'avoidFerries', label: 'Evitar ferries' },
+                    { key: 'avoidTolls', label: t('avoidTolls') },
+                    { key: 'avoidHighways', label: t('avoidHighways') },
+                    { key: 'avoidFerries', label: t('avoidFerries') },
                   ] as const
                 ).map((item) => (
                   <div key={item.key} className="flex items-center justify-between py-1.5">
@@ -742,7 +772,7 @@ export function DrawerModal({
                         preferences[item.key] ? 'btn-3d-primary' : 'btn-3d-glass'
                       }`}
                     >
-                      {preferences[item.key] ? 'Sí' : 'No'}
+                      {preferences[item.key] ? t('yes') : t('no')}
                     </button>
                   </div>
                 ))}
@@ -757,10 +787,10 @@ export function DrawerModal({
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-bold text-slate-900 dark:text-white">
-                        Modo Navideño realista
+                        {t('christmasMode')}
                       </div>
                       <div className="text-xs text-slate-600 dark:text-slate-300">
-                        Nieve suave, pinos y luces sin tapar el mapa ni la navegación
+                        {t('christmasDesc')}
                       </div>
                     </div>
                   </div>
@@ -773,9 +803,14 @@ export function DrawerModal({
                       preferences.christmasMode ? 'btn-3d-emerald' : 'btn-3d-glass'
                     }`}
                   >
-                    {preferences.christmasMode ? 'Activo' : 'Activar'}
+                    {preferences.christmasMode ? t('active') : t('activate')}
                   </button>
                 </div>
+              </div>
+
+              {/* Version badge */}
+              <div className="text-center text-[11px] font-mono-num text-slate-400 dark:text-slate-500 pt-1">
+                AuraRuta v3.1.0
               </div>
 
               {/* Account section */}
@@ -923,15 +958,15 @@ export function DrawerModal({
                   </div>
                   <div>
                     <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white leading-tight">
-                      IA — Próximamente
+                      {t('aiSoon')}
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Copiloto inteligente de rutas AuraRuta
+                      {t('copilotSubtitle')}
                     </p>
                   </div>
                 </div>
                 <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-                  Este espacio está reservado para el copiloto por voz con asistencia inteligente de rutas: anticipará desvíos por tráfico, explicará alternativas en lenguaje natural y priorizará los caminos más seguros y eficientes según tu vehículo.
+                  {t('copilotBody')}
                 </p>
               </div>
             </div>
