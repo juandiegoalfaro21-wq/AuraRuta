@@ -1,0 +1,25 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="auraBgM" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f2544" />
+      <stop offset="52%" stop-color="#0a5fd6" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+    <linearGradient id="auraRibbonM" x1="164" y1="348" x2="348" y2="154" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="auraArcM" x1="118" y1="296" x2="394" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.2" />
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.78" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.14" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#auraBgM)" />
+  <g transform="translate(76.8 76.8) scale(0.7)">
+    <path d="M64 313.6C147.2 211.2 294.4 147.2 448 211.2" stroke="url(#auraArcM)" stroke-width="32" stroke-linecap="round" />
+    <path d="M256 96L390.4 386.6L256 325.1L121.6 386.6L256 96Z" fill="url(#auraRibbonM)" />
+    <path d="M256 96L256 325.1L390.4 386.6L256 96Z" fill="#0284c7" fill-opacity="0.34" />
+    <circle cx="256" cy="256" r="27" fill="#0b4ab5" />
+  </g>
+</svg>

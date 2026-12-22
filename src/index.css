@@ -1,0 +1,334 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    color-scheme: light;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: #e8eef5;
+    color: #0b1628;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+
+  .dark body,
+  .dark #root {
+    background-color: #070d18;
+    color: #f1f5fb;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================================================================
+   REAL LIQUID GLASS SYSTEM (Optical blur, saturation, specular rim,
+   layered refraction sheen & subtle depth shadows)
+   ================================================================ */
+.liquid-glass {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(244, 249, 255, 0.56) 55%,
+    rgba(229, 240, 255, 0.62) 100%
+  );
+  backdrop-filter: blur(24px) saturate(190%) brightness(1.04);
+  -webkit-backdrop-filter: blur(24px) saturate(190%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.92),
+    inset 1px 0 0.5px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 1px rgba(14, 48, 92, 0.08),
+    0 12px 36px -8px rgba(12, 30, 58, 0.18),
+    0 2px 8px -2px rgba(12, 30, 58, 0.08);
+}
+
+.dark .liquid-glass {
+  background: linear-gradient(
+    145deg,
+    rgba(20, 32, 54, 0.72) 0%,
+    rgba(13, 22, 38, 0.64) 55%,
+    rgba(18, 30, 50, 0.7) 100%
+  );
+  backdrop-filter: blur(26px) saturate(180%) brightness(1.06);
+  -webkit-backdrop-filter: blur(26px) saturate(180%) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.24),
+    inset 1px 0 0.5px rgba(255, 255, 255, 0.09),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.42),
+    0 16px 40px -10px rgba(0, 0, 0, 0.56),
+    0 4px 12px -2px rgba(0, 0, 0, 0.35);
+}
+
+.liquid-glass-strong {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(246, 250, 255, 0.78) 100%
+  );
+  backdrop-filter: blur(30px) saturate(200%) brightness(1.05);
+  -webkit-backdrop-filter: blur(30px) saturate(200%) brightness(1.05);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1.5px rgba(15, 42, 82, 0.08),
+    0 20px 50px -12px rgba(10, 24, 52, 0.24),
+    0 4px 14px -4px rgba(10, 24, 52, 0.1);
+}
+
+.dark .liquid-glass-strong {
+  background: linear-gradient(
+    155deg,
+    rgba(19, 31, 52, 0.88) 0%,
+    rgba(10, 18, 32, 0.82) 100%
+  );
+  backdrop-filter: blur(30px) saturate(190%) brightness(1.05);
+  -webkit-backdrop-filter: blur(30px) saturate(190%) brightness(1.05);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1.5px rgba(0, 0, 0, 0.5),
+    0 24px 60px -14px rgba(0, 0, 0, 0.72),
+    0 6px 18px -4px rgba(0, 0, 0, 0.44);
+}
+
+/* Tactile 3D Glass Buttons */
+.btn-3d {
+  position: relative;
+  overflow: hidden;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.btn-3d::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 48% 0;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.dark .btn-3d::before {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.01) 100%
+  );
+}
+
+.btn-3d:active {
+  transform: translateY(1.5px) scale(0.97);
+}
+
+.btn-3d-primary {
+  background: linear-gradient(180deg, #2b8dff 0%, #0a68e8 55%, #0652c2 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -2px 2px rgba(3, 35, 92, 0.42),
+    0 6px 0 -2px #05409b,
+    0 12px 24px -6px rgba(10, 104, 232, 0.48);
+}
+
+.btn-3d-primary:hover {
+  filter: brightness(1.06);
+}
+
+.btn-3d-primary:active {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -1px 2px rgba(3, 35, 92, 0.4),
+    0 2px 0 -1px #05409b,
+    0 4px 12px -4px rgba(10, 104, 232, 0.45);
+}
+
+.btn-3d-amber {
+  background: linear-gradient(180deg, #ff9924 0%, #ea6a08 58%, #c95100 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.58),
+    inset 0 -2px 2px rgba(120, 42, 0, 0.42),
+    0 5px 0 -2px #9f3e00,
+    0 12px 24px -6px rgba(234, 106, 8, 0.45);
+}
+
+.btn-3d-amber:hover {
+  filter: brightness(1.05);
+}
+
+.btn-3d-glass {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.85) 0%,
+    rgba(236, 244, 255, 0.72) 100%
+  );
+  color: #0b192e;
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1.5px 1px rgba(15, 38, 76, 0.08),
+    0 4px 10px -2px rgba(10, 26, 52, 0.14);
+}
+
+.dark .btn-3d-glass {
+  background: linear-gradient(
+    180deg,
+    rgba(38, 56, 86, 0.78) 0%,
+    rgba(19, 31, 52, 0.74) 100%
+  );
+  color: #f4f8ff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1.5px 1px rgba(0, 0, 0, 0.45),
+    0 6px 14px -3px rgba(0, 0, 0, 0.5);
+}
+
+.btn-3d-glass:hover {
+  filter: brightness(1.04);
+}
+
+.btn-3d-emerald {
+  background: linear-gradient(180deg, #16b981 0%, #059669 58%, #047857 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -2px 2px rgba(2, 58, 42, 0.42),
+    0 4px 0 -2px #065f46,
+    0 10px 20px -6px rgba(5, 150, 105, 0.42);
+}
+
+/* Specular refraction rim sheen */
+.glass-sheen {
+  position: relative;
+}
+
+.glass-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    120deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0) 34%,
+    rgba(255, 255, 255, 0) 68%,
+    rgba(120, 190, 255, 0.14) 100%
+  );
+  pointer-events: none;
+}
+
+.dark .glass-sheen::after {
+  background: linear-gradient(
+    120deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0) 32%,
+    rgba(255, 255, 255, 0) 70%,
+    rgba(56, 189, 248, 0.08) 100%
+  );
+}
+
+/* Subtle police beacon glow for reported police markers only */
+@keyframes policeBeacon {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55), 0 8px 18px rgba(10, 30, 80, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 0 9px rgba(239, 68, 68, 0), 0 8px 20px rgba(220, 38, 38, 0.45);
+  }
+}
+
+.police-beacon {
+  animation: policeBeacon 1.6s ease-in-out infinite;
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+
+.xmas-light {
+  animation: twinkle 2.2s ease-in-out infinite;
+}
+
+/* Smooth slide-up sheet */
+@keyframes sheetEnter {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.sheet-enter {
+  animation: sheetEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .police-beacon,
+  .xmas-light,
+  .sheet-enter {
+    animation: none !important;
+  }
+  .btn-3d {
+    transition: none !important;
+  }
+}
+
+/* Clean custom scrollbar inside glass drawers */
+.glass-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.glass-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.glass-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 125, 160, 0.32);
+  border-radius: 999px;
+}
+
+.dark .glass-scroll::-webkit-scrollbar-thumb {
+  background: rgba(180, 205, 240, 0.24);
+}

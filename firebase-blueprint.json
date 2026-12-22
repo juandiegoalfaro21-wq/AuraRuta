@@ -1,0 +1,128 @@
+{
+  "entities": {
+    "RoadReport": {
+      "title": "RoadReport",
+      "description": "Public real-time community road alert reported by a verified user. Contains no PII (no email, phone, or private addresses).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["police", "radar", "traffic", "accident", "pothole", "roadwork", "closed", "hazard", "stopped_vehicle", "fuel"],
+          "description": "Type of road alert"
+        },
+        "lat": { "type": "number", "description": "Latitude (-90 to 90)" },
+        "lng": { "type": "number", "description": "Longitude (-180 to 180)" },
+        "heading": { "type": "number", "description": "Optional compass heading in degrees (0 to 360)" },
+        "note": { "type": "string", "maxLength": 160, "description": "Optional brief description" },
+        "fuelPrice": { "type": "number", "description": "Optional fuel price per liter or gallon" },
+        "fuelType": {
+          "type": "string",
+          "enum": ["regular", "premium", "diesel", "ev"],
+          "description": "Optional fuel type"
+        },
+        "speedLimit": { "type": "number", "description": "Optional posted speed limit in km/h" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "cleared"],
+          "description": "Lifecycle state of the report"
+        },
+        "stillThereCount": { "type": "number", "description": "Confirmations that the alert is still present" },
+        "notThereCount": { "type": "number", "description": "Reports indicating the alert is no longer present" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID of reporter" },
+        "createdByName": { "type": "string", "maxLength": 60, "description": "Display alias or first name" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server last update timestamp" }
+      },
+      "required": ["type", "lat", "lng", "status", "stillThereCount", "notThereCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "ReportVote": {
+      "title": "ReportVote",
+      "description": "Per-user confirmation or dismissal vote on a road report.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID" },
+        "vote": { "type": "string", "enum": ["still_there", "not_there"], "description": "User confirmation choice" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server vote timestamp" }
+      },
+      "required": ["userId", "vote", "updatedAt"]
+    },
+    "FavoritePlace": {
+      "title": "FavoritePlace",
+      "description": "Private user saved place (home, work, or custom favorite).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "label": { "type": "string", "maxLength": 60, "description": "Display label" },
+        "address": { "type": "string", "maxLength": 200, "description": "Formatted address" },
+        "lat": { "type": "number", "description": "Latitude" },
+        "lng": { "type": "number", "description": "Longitude" },
+        "category": { "type": "string", "enum": ["home", "work", "saved"], "description": "Place category" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": ["ownerId", "label", "address", "lat", "lng", "category", "createdAt", "updatedAt"]
+    },
+    "TripRecord": {
+      "title": "TripRecord",
+      "description": "Private user completed navigation trip record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "originLabel": { "type": "string", "maxLength": 140, "description": "Starting label" },
+        "destLabel": { "type": "string", "maxLength": 140, "description": "Destination label" },
+        "originLat": { "type": "number", "description": "Origin latitude" },
+        "originLng": { "type": "number", "description": "Origin longitude" },
+        "destLat": { "type": "number", "description": "Destination latitude" },
+        "destLng": { "type": "number", "description": "Destination longitude" },
+        "distanceMeters": { "type": "number", "description": "Distance traveled in meters" },
+        "durationSeconds": { "type": "number", "description": "Trip duration in seconds" },
+        "avgSpeedKmh": { "type": "number", "description": "Average speed in km/h" },
+        "fuelSavedLiters": { "type": "number", "description": "Estimated fuel saved in liters" },
+        "vehicleMode": { "type": "string", "enum": ["auto", "moto", "bici", "pie"], "description": "Vehicle mode used" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server completion timestamp" }
+      },
+      "required": ["ownerId", "originLabel", "destLabel", "originLat", "originLng", "destLat", "destLng", "distanceMeters", "durationSeconds", "avgSpeedKmh", "fuelSavedLiters", "vehicleMode", "createdAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Private user navigation and visual preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "themeMode": { "type": "string", "enum": ["auto", "light", "dark"] },
+        "vehicleMode": { "type": "string", "enum": ["auto", "moto", "bici", "pie"] },
+        "voiceVolume": { "type": "number" },
+        "voiceMuted": { "type": "boolean" },
+        "christmasMode": { "type": "boolean" },
+        "avoidTolls": { "type": "boolean" },
+        "avoidHighways": { "type": "boolean" },
+        "avoidFerries": { "type": "boolean" },
+        "alertRadiusMeters": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "themeMode", "vehicleMode", "voiceVolume", "voiceMuted", "christmasMode", "avoidTolls", "avoidHighways", "avoidFerries", "alertRadiusMeters", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/RoadReport" },
+      "description": "Public real-time community road reports (no PII)"
+    },
+    "/reports/{reportId}/votes/{userId}": {
+      "schema": { "$ref": "#/entities/ReportVote" },
+      "description": "User confirmation votes synchronized atomically with parent report counters"
+    },
+    "/users/{userId}/favorites/{favId}": {
+      "schema": { "$ref": "#/entities/FavoritePlace" },
+      "description": "Private saved places per user"
+    },
+    "/users/{userId}/tripHistory/{tripId}": {
+      "schema": { "$ref": "#/entities/TripRecord" },
+      "description": "Private route history per user"
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Private user settings document (preferences)"
+    }
+  }
+}

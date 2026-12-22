@@ -1,0 +1,275 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidLatLng(lat, lng) {
+      return lat is number && lng is number
+        && lat >= -90 && lat <= 90
+        && lng >= -180 && lng <= 180;
+    }
+
+    function isValidReportType(t) {
+      return t in [
+        'police', 'radar', 'traffic', 'accident', 'pothole',
+        'roadwork', 'closed', 'hazard', 'stopped_vehicle', 'fuel'
+      ];
+    }
+
+    function isValidVehicleMode(m) {
+      return m in ['auto', 'moto', 'bici', 'pie'];
+    }
+
+    // Validation Blueprint: RoadReport
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'type', 'lat', 'lng', 'status',
+          'stillThereCount', 'notThereCount',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'lat', 'lng', 'heading', 'note',
+          'fuelPrice', 'fuelType', 'speedLimit',
+          'status', 'stillThereCount', 'notThereCount',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidReportType(data.type)
+        && isValidLatLng(data.lat, data.lng)
+        && (!('heading' in data) || data.heading == null || (data.heading is number && data.heading >= 0 && data.heading <= 360))
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 160))
+        && (!('fuelPrice' in data) || data.fuelPrice == null || (data.fuelPrice is number && data.fuelPrice > 0 && data.fuelPrice <= 10000))
+        && (!('fuelType' in data) || data.fuelType == null || data.fuelType in ['regular', 'premium', 'diesel', 'ev'])
+        && (!('speedLimit' in data) || data.speedLimit == null || (data.speedLimit is number && data.speedLimit >= 10 && data.speedLimit <= 200))
+        && data.status in ['active', 'cleared']
+        && data.stillThereCount is int && data.stillThereCount >= 0 && data.stillThereCount <= 100000
+        && data.notThereCount is int && data.notThereCount >= 0 && data.notThereCount <= 100000
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ReportVote
+    function isValidVote(data) {
+      return data.keys().hasAll(['userId', 'vote', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'vote', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.vote in ['still_there', 'not_there']
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: FavoritePlace
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['ownerId', 'label', 'address', 'lat', 'lng', 'category', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'label', 'address', 'lat', 'lng', 'category', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 200
+        && isValidLatLng(data.lat, data.lng)
+        && data.category in ['home', 'work', 'saved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: TripRecord
+    function isValidTrip(data) {
+      return data.keys().hasAll([
+          'ownerId', 'originLabel', 'destLabel',
+          'originLat', 'originLng', 'destLat', 'destLng',
+          'distanceMeters', 'durationSeconds', 'avgSpeedKmh',
+          'fuelSavedLiters', 'vehicleMode', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'originLabel', 'destLabel',
+          'originLat', 'originLng', 'destLat', 'destLng',
+          'distanceMeters', 'durationSeconds', 'avgSpeedKmh',
+          'fuelSavedLiters', 'vehicleMode', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.originLabel is string && data.originLabel.size() >= 1 && data.originLabel.size() <= 140
+        && data.destLabel is string && data.destLabel.size() >= 1 && data.destLabel.size() <= 140
+        && isValidLatLng(data.originLat, data.originLng)
+        && isValidLatLng(data.destLat, data.destLng)
+        && data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 5000000
+        && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 604800
+        && data.avgSpeedKmh is number && data.avgSpeedKmh >= 0 && data.avgSpeedKmh <= 350
+        && data.fuelSavedLiters is number && data.fuelSavedLiters >= 0 && data.fuelSavedLiters <= 500
+        && isValidVehicleMode(data.vehicleMode)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: UserPreferences
+    function isValidPreferences(data) {
+      return data.keys().hasAll([
+          'ownerId', 'themeMode', 'vehicleMode', 'voiceVolume',
+          'voiceMuted', 'christmasMode', 'avoidTolls', 'avoidHighways',
+          'avoidFerries', 'alertRadiusMeters', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'themeMode', 'vehicleMode', 'voiceVolume',
+          'voiceMuted', 'christmasMode', 'avoidTolls', 'avoidHighways',
+          'avoidFerries', 'alertRadiusMeters', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.themeMode in ['auto', 'light', 'dark']
+        && isValidVehicleMode(data.vehicleMode)
+        && data.voiceVolume is number && data.voiceVolume >= 0 && data.voiceVolume <= 1
+        && data.voiceMuted is bool
+        && data.christmasMode is bool
+        && data.avoidTolls is bool
+        && data.avoidHighways is bool
+        && data.avoidFerries is bool
+        && data.alertRadiusMeters is number && data.alertRadiusMeters >= 100 && data.alertRadiusMeters <= 5000
+        && data.updatedAt is timestamp;
+    }
+
+    // Public community road reports (no PII stored)
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if resource.data.status == 'active';
+
+      allow create: if isVerifiedEmail()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().stillThereCount == 1
+        && incoming().notThereCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && existing().status == 'active'
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdByName == existing().createdByName
+        && incoming().createdAt == existing().createdAt
+        && incoming().type == existing().type
+        && incoming().lat == existing().lat
+        && incoming().lng == existing().lng
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner edits details or clears own report
+          (
+            existing().createdBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'note', 'fuelPrice', 'fuelType', 'speedLimit', 'status', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Community vote synced atomically with votes/{uid}
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'stillThereCount', 'notThereCount', 'status', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/reports/$(reportId)/votes/$(request.auth.uid))
+            && (incoming().stillThereCount - existing().stillThereCount >= -1)
+            && (incoming().stillThereCount - existing().stillThereCount <= 1)
+            && (incoming().notThereCount - existing().notThereCount >= -1)
+            && (incoming().notThereCount - existing().notThereCount <= 1)
+            && (
+              incoming().status == 'active'
+              || (
+                incoming().status == 'cleared'
+                && incoming().notThereCount >= 3
+                && incoming().notThereCount > incoming().stillThereCount
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerifiedEmail()
+        && isValidId(reportId)
+        && existing().createdBy == request.auth.uid;
+
+      // Vote subcollection (Master Gate checks parent report)
+      match /votes/{voteUserId} {
+        allow get: if isValidId(reportId) && isValidId(voteUserId) && isOwner(voteUserId);
+        allow create, update: if isVerifiedEmail()
+          && isValidId(reportId)
+          && isValidId(voteUserId)
+          && voteUserId == request.auth.uid
+          && isValidVote(incoming())
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/reports/$(reportId)).data.status == 'active';
+        allow delete: if isVerifiedEmail()
+          && isValidId(reportId)
+          && isValidId(voteUserId)
+          && voteUserId == request.auth.uid;
+      }
+    }
+
+    // Private per-user collections (PII / personal data strictly isolated)
+    match /users/{userId}/favorites/{favId} {
+      allow get: if isOwner(userId) && isValidId(favId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId) && isVerifiedEmail()
+        && isValidId(favId)
+        && isValidFavorite(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) && isVerifiedEmail()
+        && isValidId(favId)
+        && isValidFavorite(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'address', 'lat', 'lng', 'category', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isVerifiedEmail() && isValidId(favId);
+    }
+
+    match /users/{userId}/tripHistory/{tripId} {
+      allow get: if isOwner(userId) && isValidId(tripId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId) && isVerifiedEmail()
+        && isValidId(tripId)
+        && isValidTrip(incoming())
+        && incoming().createdAt == request.time;
+      allow delete: if isOwner(userId) && isVerifiedEmail() && isValidId(tripId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(settingId) && settingId == 'preferences';
+      allow create, update: if isOwner(userId) && isVerifiedEmail()
+        && isValidId(settingId)
+        && settingId == 'preferences'
+        && isValidPreferences(incoming())
+        && incoming().updatedAt == request.time;
+    }
+  }
+}
