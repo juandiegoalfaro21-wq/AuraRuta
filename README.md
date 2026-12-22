@@ -26,9 +26,15 @@
 
 > Ambos archivos `.exe` se compilan automáticamente con **Electron** cada vez que se suben cambios a la rama `main` mediante **GitHub Actions** (`.github/workflows/build-exe.yml`).
 
-<!-- AURARUTA_EXE_LINK -->
+### Descarga directa para Windows
+
+- **[Descargar AuraRuta-Setup.exe (Instalador)](https://github.com/juandiegoalfaro21-wq/AuraRuta/releases/download/windows-latest/AuraRuta-Setup.exe)**
+- **[Descargar AuraRuta-Portable.exe (Sin instalación)](https://github.com/juandiegoalfaro21-wq/AuraRuta/releases/download/windows-latest/AuraRuta-Portable.exe)**
+- [Ver Release de Windows](https://github.com/juandiegoalfaro21-wq/AuraRuta/releases/tag/windows-latest)
+
 
 ## Permisos incluidos
 - **Internet:** mapas reales, tráfico en vivo, cálculo de rutas y alertas comunitarias.
 - **Ubicación (GPS):** detección real en tiempo real y guardado permanente.
 - **Micrófono y audio:** dictado y guía por voz con el asistente Sofía.
+
