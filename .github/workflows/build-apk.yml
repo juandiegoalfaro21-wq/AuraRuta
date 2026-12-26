@@ -640,7 +640,7 @@ jobs:
           bg_xml = os.path.join(res_dir, 'values', 'ic_launcher_background.xml')
           if os.path.exists(bg_xml):
               with open(bg_xml, 'w', encoding='utf-8') as f:
-                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0A5FD6</color>\n</resources>\n')
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0E1116</color>\n</resources>\n')
           print('Íconos de AuraRuta aplicados al APK.')
           PYEOF
           fi

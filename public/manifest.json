@@ -9,8 +9,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#0a5fd6",
-  "background_color": "#0f2544",
+  "theme_color": "#0e1116",
+  "background_color": "#0e1116",
   "categories": ["navigation", "travel", "utilities"],
   "icons": [
     {

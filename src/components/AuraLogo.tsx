@@ -8,10 +8,10 @@ export function AuraLogo({ size = 34, showWordmark = true }: AuraLogoProps) {
     <div className="flex items-center gap-2.5 select-none whitespace-nowrap shrink-0">
       <div
         style={{ width: size, height: size }}
-        className="relative rounded-xl flex items-center justify-center shrink-0 overflow-hidden shadow-md shadow-sky-600/35 border border-white/55 dark:border-white/25 bg-[#041844]"
+        className="relative rounded-xl flex items-center justify-center shrink-0 overflow-hidden shadow-md shadow-black/40 border border-white/20 bg-[#0E1116]"
       >
         <img
-          src="/icons/icon-192.png"
+          src="/icons/icon-192.png?v=461"
           alt="AuraRuta"
           width={size}
           height={size}
