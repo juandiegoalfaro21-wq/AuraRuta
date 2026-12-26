@@ -234,13 +234,23 @@ export default function App() {
     loadProfileById,
   } = useUserProfile(user, authReady);
 
-  const [guestMode, setGuestMode] = useState<boolean>(() => {
+  const [startupGatePassed, setStartupGatePassed] = useState<boolean>(false);
+
+  // Clear any legacy persisted guest bypass and reset gate on bfcache restore
+  useEffect(() => {
     try {
-      return window.sessionStorage.getItem('auraruta_guest_mode') === '1';
+      window.sessionStorage.removeItem('auraruta_guest_mode');
     } catch {
-      return false;
+      // ignore storage errors
     }
-  });
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setStartupGatePassed(false);
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
   const [locationPrivacy, setLocationPrivacy] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('auraruta_location_privacy') === '1';
@@ -271,7 +281,6 @@ export default function App() {
 
   useEffect(() => {
     if (sharedProfileUid) {
-      setGuestMode(true);
       setProfileModalOpen(true);
     }
   }, [sharedProfileUid]);
@@ -559,7 +568,7 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    setGuestMode(false);
+    setStartupGatePassed(true);
     showToast('Sesión iniciada correctamente.');
   }, [showToast]);
 
@@ -571,7 +580,7 @@ export default function App() {
       } catch {
         // ignore storage errors
       }
-      setGuestMode(false);
+      setStartupGatePassed(false);
       showToast('Sesión cerrada.');
     } catch {
       showToast('Error al cerrar sesión.');
@@ -2310,17 +2319,24 @@ export default function App() {
           onPreviewPoint={setLocationPreviewPoint}
         />
 
-        {/* Startup Login Gate: Google Account OR Continue as Guest */}
+        {/* Startup Account Gate: ALWAYS shown first on every launch (Web, APK, Windows) */}
         <AuthGateModal
-          open={authReady && !user && !guestMode}
+          open={!startupGatePassed}
+          authReady={authReady}
+          currentUser={user}
+          onContinueExisting={() => {
+            setStartupGatePassed(true);
+          }}
           onSignInGoogle={handleSignIn}
-          onContinueGuest={() => {
-            try {
-              window.sessionStorage.setItem('auraruta_guest_mode', '1');
-            } catch {
-              // ignore storage errors
+          onContinueGuest={async () => {
+            if (user) {
+              try {
+                await signOutUser();
+              } catch {
+                // ignore sign-out errors when continuing as guest
+              }
             }
-            setGuestMode(true);
+            setStartupGatePassed(true);
           }}
         />
 
