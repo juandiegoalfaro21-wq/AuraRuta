@@ -2328,6 +2328,14 @@ export default function App() {
             setStartupGatePassed(true);
           }}
           onSignInGoogle={handleSignIn}
+          onEmailAuthSuccess={(mode) => {
+            setStartupGatePassed(true);
+            showToast(
+              mode === 'register'
+                ? 'Cuenta creada. Revisa tu correo para verificarla.'
+                : 'Sesión iniciada correctamente.'
+            );
+          }}
           onContinueGuest={async () => {
             if (user) {
               try {

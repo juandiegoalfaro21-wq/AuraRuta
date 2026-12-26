@@ -22,6 +22,7 @@ import type {
   UserProfileData,
   VisitedPlaceData,
 } from '../hooks/useUserProfile';
+import { resendVerificationEmail } from '../lib/firebase';
 import { formatDistance, formatRelativeAge, type LatLngPoint } from '../types/auraruta';
 
 interface ProfileModalProps {
@@ -107,6 +108,7 @@ export function ProfileModal({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [resentVerification, setResentVerification] = useState(false);
 
   const [publicProfiles, setPublicProfiles] = useState<UserProfileData[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -355,6 +357,26 @@ export function ProfileModal({
                       </div>
                     </div>
                   </div>
+
+                  {!user.emailVerified && (
+                    <div className="rounded-2xl p-3 bg-amber-500/12 border border-amber-500/30 flex items-center justify-between gap-2.5 text-xs">
+                      <p className="text-amber-900 dark:text-amber-200 leading-snug">
+                        Verifica tu correo para activar el guardado en la nube y los reportes.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void resendVerificationEmail().then(() => {
+                            setResentVerification(true);
+                            window.setTimeout(() => setResentVerification(false), 3000);
+                          });
+                        }}
+                        className="btn-3d btn-3d-glass h-8 px-2.5 rounded-xl text-[11px] font-bold shrink-0"
+                      >
+                        {resentVerification ? 'Enviado' : 'Reenviar'}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Privacy Toggle: Privado vs Público */}
                   <div className="rounded-3xl p-4 bg-white/55 dark:bg-white/6 border border-slate-900/8 dark:border-white/10 space-y-2.5">
