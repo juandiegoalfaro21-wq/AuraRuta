@@ -810,7 +810,7 @@ export function DrawerModal({
 
               {/* Version badge */}
               <div className="text-center text-[11px] font-mono-num text-slate-400 dark:text-slate-500 pt-1">
-                AuraRuta v4.5.5
+                AuraRuta v4.6.0
               </div>
 
               {/* Account section */}

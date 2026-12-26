@@ -1,6 +1,14 @@
-# AuraRuta v4.5.5 — Navegación GPS y Tráfico en Tiempo Real
+# AuraRuta v4.6.0 — Navegación GPS y Tráfico en Tiempo Real
 
-**Versión actual: `v4.5.5` (Android y Windows)** — Incluye **exploración libre del mapa** (al alejar o mover el mapa para verlo completo en grande ya no te regresa solo al punto del carro), el nuevo cuadro **Punto fijo** para volver y enfocar tu carro con un toque, selector global **Cambiar idioma** con **123 idiomas del mundo** (cambia menús, mapa e indicaciones de Google Maps, micrófono y voz hablada de Sofía al instante, con soporte RTL), voz nativa real multi-idioma de Android (`TextToSpeech`), tonos de confirmación de inicio y alertas, inicio de ruta corregido con motor de respaldo de Google Maps, búsqueda real de rutas alternas por distintos lados, compatibilidad ampliada con dispositivos Android modernos (teléfonos, plegables y tablets) y con computadoras Windows 10/11 modernas (1080p/1440p/4K, escalado DPI, altas tasas de refresco, pantallas táctiles y aceleración gráfica Direct3D 11/WebGL).
+**Versión actual: `v4.6.0` (Android y Windows)**
+
+## ✨ Novedades v4.6.0
+
+- **Nueva imagen e ícono oficial de AuraRuta:** diseño 3D luminoso renovado en alta definición para la app, el APK de Android y los ejecutables `.exe` de Windows.
+- **Cuadro destacado «Volver al carro» (Punto fijo):** al mover o alejar el mapa para ver toda la zona o revisar hasta dónde llega tu ruta, aparece un cuadro destacado en la esquina inferior derecha; al presionarlo te regresa al instante al punto donde vas manejando.
+- **Exploración libre y pantallas grandes/tablets:** mejor adaptación visual y movimiento/zoom táctil suave sin regresos automáticos.
+- **123 idiomas del mundo y voz Sofía:** traducción en vivo de toda la app, mapas, micrófono y voz nativa en Android (`TextToSpeech`), con soporte RTL.
+- **Velocidad real y opciones completas de ubicación:** lectura real del carro, ubicación GPS de alta precisión, búsqueda, pin arrastrable en el mapa y enlace de Maps.
 
 ## 📲 Descargar e instalar AuraRuta en Android (APK)
 

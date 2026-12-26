@@ -463,6 +463,12 @@ export default function App() {
 
   const originPoint = geo.position ?? customOrigin;
 
+  const isAwayFromCar = useMemo(() => {
+    if (!originPoint) return false;
+    if (!followGps) return true;
+    return haversineMeters(mapCenter, originPoint) > 150;
+  }, [originPoint, followGps, mapCenter]);
+
   const handleSignIn = useCallback(async () => {
     try {
       await signInWithGoogle();
@@ -1897,30 +1903,46 @@ export default function App() {
             </div>
           )}
 
-          {/* Bottom-right: Punto fijo square (recenter on car) + Prominent 3D Report Button */}
+          {/* Bottom-right: Prominent Return-to-Car square when exploring map + compact Punto fijo anchor when locked + Reportar */}
           <div className="flex flex-col items-end gap-2 pointer-events-auto shrink-0">
-            <button
-              type="button"
-              onClick={handleFixedPointClick}
-              title={followGps ? t('fixedPointLocked') : t('fixedPointFree')}
-              aria-label={t('fixedPoint')}
-              aria-pressed={followGps}
-              className={`btn-3d w-[74px] h-[74px] sm:w-[78px] sm:h-[78px] xl:w-[84px] xl:h-[84px] rounded-2xl flex flex-col items-center justify-center gap-1 px-1.5 shadow-2xl transition-all ${
-                followGps
-                  ? 'btn-3d-primary ring-2 ring-white/40'
-                  : 'btn-3d-glass ring-2 ring-sky-500/75 text-sky-700 dark:text-sky-300'
-              }`}
-            >
-              <div className="relative flex items-center justify-center">
-                <LocateFixed className="w-6 h-6" strokeWidth={2.4} />
-                {followGps && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-300 ring-2 ring-sky-600" />
-                )}
-              </div>
-              <span className="text-[10px] font-bold leading-tight text-center tracking-tight">
-                {t('fixedPoint')}
-              </span>
-            </button>
+            {isAwayFromCar ? (
+              <button
+                type="button"
+                onClick={handleFixedPointClick}
+                title={t('fixedPointFree')}
+                aria-label={t('returnToCar')}
+                aria-pressed={false}
+                className="relative btn-3d btn-3d-primary w-[84px] h-[84px] sm:w-[92px] sm:h-[92px] xl:w-[98px] xl:h-[98px] rounded-2xl flex flex-col items-center justify-center gap-1 px-1.5 shadow-2xl ring-2 ring-white/85 sheet-enter"
+              >
+                <span className="pointer-events-none absolute -inset-1 rounded-[18px] border-2 border-sky-400/80 animate-ping opacity-60" />
+                <LocateFixed className="w-7 h-7 text-white drop-shadow" strokeWidth={2.5} />
+                <span className="text-[11px] font-extrabold leading-[1.08] text-center tracking-tight text-white">
+                  {t('returnToCar')}
+                </span>
+                <span className="text-[9px] font-semibold leading-none text-sky-100/95">
+                  {t('fixedPoint')}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleFixedPointClick}
+                title={t('fixedPointLocked')}
+                aria-label={t('fixedPoint')}
+                aria-pressed={true}
+                className="btn-3d btn-3d-glass w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-2xl flex flex-col items-center justify-center gap-1 px-1.5 shadow-xl text-sky-700 dark:text-sky-300 ring-1 ring-sky-500/40"
+              >
+                <div className="relative flex items-center justify-center">
+                  <LocateFixed className="w-5.5 h-5.5" strokeWidth={2.4} />
+                  {originPoint && (
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-slate-900" />
+                  )}
+                </div>
+                <span className="text-[10px] font-bold leading-tight text-center tracking-tight">
+                  {t('fixedPoint')}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
