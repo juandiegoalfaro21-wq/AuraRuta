@@ -88,6 +88,8 @@ interface DrawerModalProps {
   gpsPaused: boolean;
   gpsStatusText: string;
   savedLocationLabel: string | null;
+  locationPrivacyEnabled: boolean;
+  onToggleLocationPrivacy: (next: boolean) => void | Promise<void>;
   onToggleGpsPause: () => void;
   onResetSavedLocation: () => void;
   onOpenLocationModal: () => void;
@@ -138,6 +140,8 @@ export function DrawerModal({
   gpsPaused,
   gpsStatusText,
   savedLocationLabel,
+  locationPrivacyEnabled,
+  onToggleLocationPrivacy,
   onToggleGpsPause,
   onResetSavedLocation,
   onOpenLocationModal,
@@ -862,11 +866,69 @@ export function DrawerModal({
                 </div>
                 <div>
                   <div className="font-display text-xl font-bold text-emerald-800 dark:text-emerald-200 leading-tight">
-                    Protegido
+                    {locationPrivacyEnabled ? 'Máxima privacidad activa' : 'Protegido'}
                   </div>
                   <p className="text-xs text-emerald-900/80 dark:text-emerald-100/85 mt-1 leading-relaxed">
-                    Tu ubicación GPS en vivo se procesa localmente en tu dispositivo y nunca se muestra a otros usuarios.
+                    {locationPrivacyEnabled
+                      ? 'Nadie más puede ver tus lugares visitados, tu punto de origen ni tu nombre en los reportes comunitarios.'
+                      : 'Tu ubicación GPS en vivo se procesa localmente en tu dispositivo y nunca se muestra a otros usuarios.'}
                   </p>
+                </div>
+              </div>
+
+              {/* Optional Location Privacy Lock Switch */}
+              <div
+                className={`rounded-3xl p-4 border transition-colors ${
+                  locationPrivacyEnabled
+                    ? 'bg-emerald-500/14 border-emerald-500/40'
+                    : 'bg-white/55 dark:bg-white/6 border-slate-900/10 dark:border-white/12'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Lock
+                      className={`w-5 h-5 mt-0.5 shrink-0 ${
+                        locationPrivacyEnabled
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                        <span>Bloquear ubicación para otros</span>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                            locationPrivacyEnabled
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {locationPrivacyEnabled ? 'Activado' : 'Opcional'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                        Activa esta opción para impedir que otras personas vean por dónde vas, tu ubicación de salida o tus lugares guardados, incluso si tu perfil está en modo <strong>Público</strong>. Tus reportes salen como <strong>Conductor anónimo</strong>. Tu propia navegación GPS sigue funcionando normal solo para ti.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={locationPrivacyEnabled}
+                    aria-label="Activar o desactivar privacidad de ubicación"
+                    onClick={() => void onToggleLocationPrivacy(!locationPrivacyEnabled)}
+                    className={`relative w-12 h-7 rounded-full transition-colors shrink-0 mt-0.5 ${
+                      locationPrivacyEnabled
+                        ? 'bg-emerald-600'
+                        : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white shadow-sm transform transition-transform ${
+                        locationPrivacyEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
                 </div>
               </div>
 

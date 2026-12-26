@@ -60,6 +60,7 @@ export interface CreateReportPayload {
   fuelPrice?: number | null;
   fuelType?: FuelType | null;
   speedLimit?: number | null;
+  anonymous?: boolean;
 }
 
 export function useFirestoreData() {
@@ -279,7 +280,9 @@ export function useFirestoreData() {
       }
       const reportId = makeDocId('rep');
       const reportRef = doc(db, 'reports', reportId);
-      const displayName = (user.displayName?.split(' ')[0] || 'Conductor').slice(0, 60);
+      const displayName = payload.anonymous
+        ? 'Conductor anónimo'
+        : (user.displayName?.split(' ')[0] || 'Conductor').slice(0, 60);
       const noteClean = payload.note?.trim().slice(0, 160) || null;
       const fuelPriceClean =
         payload.type === 'fuel' &&

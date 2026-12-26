@@ -15,6 +15,7 @@ import {
   Layers,
   Loader2,
   LocateFixed,
+  Lock,
   LogIn,
   Menu,
   Navigation,
@@ -22,6 +23,7 @@ import {
   Route as RouteIcon,
   ShieldCheck,
   Sparkles,
+  UserRound,
   Volume2,
   VolumeX,
   X,
@@ -40,8 +42,11 @@ import { ReportSheet } from './components/ReportSheet';
 import { RouteController, type VoiceSearchRequest } from './components/RouteController';
 import { SearchBar, type SelectedDestination } from './components/SearchBar';
 import { SpeedometerWidget } from './components/SpeedometerWidget';
+import { AuthGateModal } from './components/AuthGateModal';
+import { ProfileModal } from './components/ProfileModal';
 import { useFirestoreData } from './hooks/useFirestoreData';
 import { isEmbeddedFrame, useGeolocation } from './hooks/useGeolocation';
+import { useUserProfile } from './hooks/useUserProfile';
 import { signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   countReportsAlongRoute,
@@ -199,6 +204,7 @@ export default function App() {
 
   const {
     user,
+    authReady,
     reports,
     reportsLoading,
     reportsError,
@@ -216,6 +222,59 @@ export default function App() {
     removeTrip,
     clearLocalData,
   } = useFirestoreData();
+
+  const {
+    myProfile,
+    myPlaces,
+    profileLoading,
+    updateMyProfile,
+    recordVisitedPlace,
+    removeVisitedPlace,
+    loadPublicProfiles,
+    loadProfileById,
+  } = useUserProfile(user, authReady);
+
+  const [guestMode, setGuestMode] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('auraruta_guest_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [locationPrivacy, setLocationPrivacy] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('auraruta_location_privacy') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [sharedProfileUid, setSharedProfileUid] = useState<string | null>(() => {
+    try {
+      const uidParam = new URLSearchParams(window.location.search).get('perfil');
+      return uidParam && /^[a-zA-Z0-9_-]{1,128}$/.test(uidParam) ? uidParam : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // Keep local privacy lock aligned with signed-in Firestore profile setting
+  useEffect(() => {
+    if (!myProfile) return;
+    setLocationPrivacy(Boolean(myProfile.hideLocation));
+    try {
+      window.localStorage.setItem('auraruta_location_privacy', myProfile.hideLocation ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [myProfile?.hideLocation, myProfile?.ownerId]);
+
+  useEffect(() => {
+    if (sharedProfileUid) {
+      setGuestMode(true);
+      setProfileModalOpen(true);
+    }
+  }, [sharedProfileUid]);
 
   // Navigation & Route state
   const [destination, setDestination] = useState<SelectedDestination | null>(null);
@@ -298,6 +357,30 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
+
+  const handleToggleLocationPrivacy = useCallback(
+    async (next: boolean) => {
+      setLocationPrivacy(next);
+      try {
+        window.localStorage.setItem('auraruta_location_privacy', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (user && myProfile) {
+        try {
+          await updateMyProfile({ hideLocation: next });
+        } catch {
+          // error handled cleanly by hook
+        }
+      }
+      showToast(
+        next
+          ? 'Privacidad de ubicación activada.'
+          : 'Privacidad de ubicación desactivada.'
+      );
+    },
+    [user, myProfile, updateMyProfile, showToast]
+  );
 
   // Auto day/night clock check
   useEffect(() => {
@@ -470,17 +553,25 @@ export default function App() {
   }, [originPoint, followGps, mapCenter]);
 
   const handleSignIn = useCallback(async () => {
+    await signInWithGoogle();
     try {
-      await signInWithGoogle();
-      showToast('Sesión iniciada correctamente.');
+      window.sessionStorage.removeItem('auraruta_guest_mode');
     } catch {
-      showToast('No se pudo iniciar sesión con Google.');
+      // ignore storage errors
     }
+    setGuestMode(false);
+    showToast('Sesión iniciada correctamente.');
   }, [showToast]);
 
   const handleSignOut = useCallback(async () => {
     try {
       await signOutUser();
+      try {
+        window.sessionStorage.removeItem('auraruta_guest_mode');
+      } catch {
+        // ignore storage errors
+      }
+      setGuestMode(false);
       showToast('Sesión cerrada.');
     } catch {
       showToast('Error al cerrar sesión.');
@@ -555,6 +646,16 @@ export default function App() {
         fuelSavedLiters: currentFuelSavedLiters,
         vehicleMode: preferences.vehicleMode,
       });
+      if (user && !locationPrivacy) {
+        void recordVisitedPlace({
+          label: destination.label,
+          address: destination.address || destination.label,
+          lat: destination.location.lat,
+          lng: destination.location.lng,
+          distanceMeters,
+          vehicleMode: preferences.vehicleMode,
+        });
+      }
       showToast('Viaje guardado en tu historial.');
     }
     setIsNavigating(false);
@@ -569,6 +670,9 @@ export default function App() {
     geo.avgSpeedKmh,
     tripElapsedSeconds,
     recordTrip,
+    recordVisitedPlace,
+    user,
+    locationPrivacy,
     currentFuelSavedLiters,
     preferences.vehicleMode,
     showToast,
@@ -1244,9 +1348,13 @@ export default function App() {
                       type="button"
                       onClick={() => openDrawer('privacy')}
                       aria-label={t('protected')}
-                      className="min-w-[36px] min-h-[36px] rounded-xl bg-emerald-500/16 text-emerald-700 dark:text-emerald-300 flex items-center justify-center"
+                      className={`min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center transition-colors ${
+                        locationPrivacy
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'bg-emerald-500/16 text-emerald-700 dark:text-emerald-300'
+                      }`}
                     >
-                      <ShieldCheck className="w-4 h-4" />
+                      {locationPrivacy ? <Lock className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
                     </button>
                     <button
                       type="button"
@@ -1263,6 +1371,30 @@ export default function App() {
                       className="min-w-[36px] min-h-[36px] rounded-xl bg-slate-900/6 dark:bg-white/10 text-slate-800 dark:text-white flex items-center justify-center"
                     >
                       <Menu className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSharedProfileUid(null);
+                        setProfileModalOpen(true);
+                      }}
+                      aria-label="Mi perfil"
+                      className="min-w-[36px] min-h-[36px] rounded-xl overflow-hidden flex items-center justify-center bg-sky-600 text-white shadow-sm ring-1 ring-white/40"
+                    >
+                      {user?.photoURL ? (
+                        <img
+                          src={user.photoURL}
+                          alt={myProfile?.displayName || user.displayName || 'Perfil'}
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 object-cover"
+                        />
+                      ) : user ? (
+                        <span className="text-xs font-bold">
+                          {(myProfile?.displayName?.[0] || user.displayName?.[0] || 'U').toUpperCase()}
+                        </span>
+                      ) : (
+                        <UserRound className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1345,9 +1477,13 @@ export default function App() {
             <button
               type="button"
               onClick={() => openDrawer('privacy')}
-              className="btn-3d btn-3d-glass h-11 px-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+              className={`btn-3d h-11 px-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold whitespace-nowrap ${
+                locationPrivacy
+                  ? 'bg-emerald-600 text-white shadow-md border border-emerald-400/50'
+                  : 'btn-3d-glass text-emerald-700 dark:text-emerald-300'
+              }`}
             >
-              <ShieldCheck className="w-4 h-4" />
+              {locationPrivacy ? <Lock className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
               {t('protected')}
             </button>
 
@@ -1363,27 +1499,34 @@ export default function App() {
             {user ? (
               <button
                 type="button"
-                onClick={() => openDrawer('settings')}
+                onClick={() => {
+                  setSharedProfileUid(null);
+                  setProfileModalOpen(true);
+                }}
+                aria-label="Abrir mi perfil"
                 className="btn-3d btn-3d-glass h-11 pl-2 pr-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold whitespace-nowrap"
               >
                 {user.photoURL ? (
                   <img
                     src={user.photoURL}
-                    alt={user.displayName ?? 'Usuario'}
+                    alt={myProfile?.displayName || user.displayName || 'Usuario'}
                     referrerPolicy="no-referrer"
                     className="w-7 h-7 rounded-xl object-cover"
                   />
                 ) : (
                   <span className="w-7 h-7 rounded-xl bg-sky-600 text-white flex items-center justify-center font-bold">
-                    {(user.displayName?.[0] || 'U').toUpperCase()}
+                    {(myProfile?.displayName?.[0] || user.displayName?.[0] || 'U').toUpperCase()}
                   </span>
                 )}
-                <span>{user.displayName?.split(' ')[0] || t('account')}</span>
+                <span>{myProfile?.displayName?.split(' ')[0] || user.displayName?.split(' ')[0] || t('account')}</span>
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => void handleSignIn()}
+                onClick={() => {
+                  setSharedProfileUid(null);
+                  setProfileModalOpen(true);
+                }}
                 className="btn-3d btn-3d-primary h-11 px-4 rounded-2xl flex items-center gap-2 text-xs font-semibold whitespace-nowrap"
               >
                 <LogIn className="w-4 h-4" />
@@ -1974,7 +2117,10 @@ export default function App() {
           mapCenter={mapCenter}
           gpsHeading={geo.heading}
           onSubmitReport={async (payload) => {
-            const created = await createReport(payload);
+            const created = await createReport({
+              ...payload,
+              anonymous: locationPrivacy,
+            });
             setSelectedReportId(created.id);
             showToast(`${REPORT_CATALOG[created.type].shortLabel} reportado en el mapa.`);
           }}
@@ -2039,6 +2185,8 @@ export default function App() {
           gpsPaused={geo.status === 'paused'}
           gpsStatusText={gpsStatusLabel}
           savedLocationLabel={geo.savedLocationLabel}
+          locationPrivacyEnabled={locationPrivacy}
+          onToggleLocationPrivacy={handleToggleLocationPrivacy}
           onToggleGpsPause={() => {
             if (geo.status === 'paused') {
               geo.requestLocation(true);
@@ -2160,6 +2308,56 @@ export default function App() {
             showToast('Ubicación guardada eliminada.');
           }}
           onPreviewPoint={setLocationPreviewPoint}
+        />
+
+        {/* Startup Login Gate: Google Account OR Continue as Guest */}
+        <AuthGateModal
+          open={authReady && !user && !guestMode}
+          onSignInGoogle={handleSignIn}
+          onContinueGuest={() => {
+            try {
+              window.sessionStorage.setItem('auraruta_guest_mode', '1');
+            } catch {
+              // ignore storage errors
+            }
+            setGuestMode(true);
+          }}
+        />
+
+        {/* User Profile & Public/Private Visited Places Modal */}
+        <ProfileModal
+          open={profileModalOpen}
+          onClose={() => {
+            setProfileModalOpen(false);
+            setSharedProfileUid(null);
+          }}
+          user={user}
+          myProfile={myProfile}
+          myPlaces={myPlaces}
+          profileLoading={profileLoading}
+          initialViewUserId={sharedProfileUid}
+          onSignIn={async () => {
+            try {
+              await handleSignIn();
+            } catch {
+              showToast('No se pudo iniciar sesión con Google.');
+            }
+          }}
+          onSignOut={handleSignOut}
+          onUpdateProfile={updateMyProfile}
+          locationPrivacyEnabled={locationPrivacy}
+          onToggleLocationPrivacy={handleToggleLocationPrivacy}
+          onRemovePlace={removeVisitedPlace}
+          onLoadPublicProfiles={loadPublicProfiles}
+          onLoadProfileById={loadProfileById}
+          onNavigateToPlace={(dest) => {
+            pendingVoiceRerouteRef.current = null;
+            rejectedRouteSignaturesRef.current.clear();
+            detourGroupRef.current = 1;
+            setVoiceSearchRequest(null);
+            setDestination(dest);
+            setIsNavigating(false);
+          }}
         />
       </div>
     </APIProvider>

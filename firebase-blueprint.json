@@ -101,6 +101,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "themeMode", "vehicleMode", "voiceVolume", "voiceMuted", "christmasMode", "avoidTolls", "avoidHighways", "avoidFerries", "alertRadiusMeters", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile containing NO email/PII. Controlled by owner isPublic flag: when true everyone can read profile and visitedPlaces; when false only the owner can read.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID of owner" },
+        "displayName": { "type": "string", "maxLength": 60, "description": "Public display name" },
+        "photoURL": { "type": "string", "maxLength": 500, "description": "Optional HTTPS avatar URL" },
+        "bio": { "type": "string", "maxLength": 160, "description": "Optional short bio" },
+        "isPublic": { "type": "boolean", "description": "True when profile and visited places are visible to everyone; false when strictly private" },
+        "hideLocation": { "type": "boolean", "description": "Optional location privacy lock: when true, blocks others from viewing visited places/route details even on public profiles" },
+        "tripsCount": { "type": "number", "description": "Total completed trips count" },
+        "placesCount": { "type": "number", "description": "Total visited places count" },
+        "totalDistanceMeters": { "type": "number", "description": "Total distance traveled in meters" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": ["ownerId", "displayName", "isPublic", "tripsCount", "placesCount", "totalDistanceMeters", "updatedAt"]
+    },
+    "VisitedPlace": {
+      "title": "VisitedPlace",
+      "description": "Place visited by a user. Readable by owner always; readable by others ONLY when parent UserProfile has isPublic == true and hideLocation != true.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "label": { "type": "string", "maxLength": 140, "description": "Destination place name" },
+        "address": { "type": "string", "maxLength": 200, "description": "Place address or summary" },
+        "lat": { "type": "number", "description": "Latitude (-90 to 90)" },
+        "lng": { "type": "number", "description": "Longitude (-180 to 180)" },
+        "distanceMeters": { "type": "number", "description": "Distance of trip in meters" },
+        "vehicleMode": { "type": "string", "enum": ["auto", "moto", "bici", "pie"], "description": "Vehicle mode used" },
+        "visitedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of visit" }
+      },
+      "required": ["ownerId", "label", "address", "lat", "lng", "distanceMeters", "vehicleMode", "visitedAt"]
     }
   },
   "firestore": {
@@ -123,6 +157,14 @@
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/UserPreferences" },
       "description": "Private user settings document (preferences)"
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile with owner-controlled isPublic visibility (no email/PII)"
+    },
+    "/profiles/{userId}/visitedPlaces/{placeId}": {
+      "schema": { "$ref": "#/entities/VisitedPlace" },
+      "description": "Visited places subcollection gated by parent profile isPublic flag"
     }
   }
 }
