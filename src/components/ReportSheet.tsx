@@ -144,7 +144,7 @@ export function ReportSheet({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-5 bg-slate-950/35 backdrop-blur-sm">
-      <div className="liquid-glass-strong glass-sheen w-full max-w-lg rounded-3xl overflow-hidden sheet-enter max-h-[90vh] flex flex-col">
+      <div className="liquid-glass-strong glass-sheen w-full max-w-lg xl:max-w-xl rounded-3xl overflow-hidden sheet-enter max-h-[88dvh] flex flex-col">
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-900/8 dark:border-white/10">
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white leading-tight">

@@ -25,6 +25,7 @@ export interface CandidateLocation {
   label: string;
   source: 'gps' | 'manual';
   accuracyMeters: number | null;
+  isApproximate?: boolean;
 }
 
 interface LocationModalProps {
@@ -299,9 +300,10 @@ export function LocationModal({
         const next: CandidateLocation = {
           point: outcome.point,
           address: `Coordenadas: ${formatCoords(outcome.point)}`,
-          label: 'Mi ubicación GPS',
+          label: outcome.isApproximate ? 'Ubicación aproximada' : 'Mi ubicación GPS',
           source: 'gps',
           accuracyMeters: outcome.accuracyMeters,
+          isApproximate: Boolean(outcome.isApproximate),
         };
         lastGeocodedKeyRef.current = null;
         setCandidate(next);
@@ -385,6 +387,7 @@ export function LocationModal({
         label: found.label,
         source: 'manual',
         accuracyMeters: null,
+        isApproximate: true,
       };
       lastGeocodedKeyRef.current = `${found.point.lat.toFixed(5)},${found.point.lng.toFixed(5)}`;
       setCandidate(next);
@@ -451,7 +454,7 @@ export function LocationModal({
       aria-modal="true"
       aria-labelledby="location-modal-title"
     >
-      <div className="liquid-glass-strong glass-sheen w-full max-w-md rounded-3xl overflow-hidden sheet-enter flex flex-col max-h-[90vh] shadow-2xl">
+      <div className="liquid-glass-strong glass-sheen w-full max-w-md sm:max-w-lg xl:max-w-xl rounded-3xl overflow-hidden sheet-enter flex flex-col max-h-[88dvh] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-900/8 dark:border-white/10">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -466,7 +469,7 @@ export function LocationModal({
                 Agregar ubicación real
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Detecta tu GPS, busca o elige en el mapa
+                GPS en vivo, búsqueda, mapa o enlace de Maps
               </p>
             </div>
           </div>
@@ -545,77 +548,126 @@ export function LocationModal({
             </span>
           </button>
 
+          {/* Friendly Embedded Preview Notice (shown calmly before any error) */}
+          {isEmbedded && !errorState && !candidate && (
+            <div className="rounded-2xl p-3 bg-sky-500/10 border border-sky-500/25 flex items-start gap-2.5 text-[11px] leading-relaxed text-sky-900 dark:text-sky-100">
+              <MapPin className="w-4 h-4 shrink-0 mt-0.5 text-sky-600 dark:text-sky-400" />
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <p>
+                  Si esta vista previa no deja activar el GPS directo, usa cualquiera de las opciones exactas de abajo: <strong>buscar tu dirección</strong>, <strong>tocar el mapa</strong> o <strong>pegar un enlace de Maps</strong>.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyStandaloneUrl()}
+                  className="btn-3d btn-3d-glass h-8 px-3 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5"
+                >
+                  {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedLink ? 'Enlace copiado' : 'Copiar enlace para abrir directo'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Clear Permission / Timeout / Error Notice */}
           {errorState && (
             <div
               className={`rounded-2xl p-3.5 border flex items-start gap-2.5 text-xs leading-relaxed ${
                 isDenied
-                  ? 'bg-amber-500/14 border-amber-500/35 text-amber-900 dark:text-amber-100'
+                  ? isEmbedded
+                    ? 'bg-sky-500/10 border-sky-500/30 text-sky-950 dark:text-sky-100'
+                    : 'bg-amber-500/14 border-amber-500/35 text-amber-900 dark:text-amber-100'
                   : 'bg-rose-500/12 border-rose-500/30 text-rose-900 dark:text-rose-100'
               }`}
             >
               <AlertTriangle className="w-4.5 h-4.5 shrink-0 mt-0.5" />
               <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="font-bold">
-                  {isDenied ? 'Permiso de ubicación bloqueado aquí' : 'No se pudo obtener el GPS'}
+                  {isDenied
+                    ? isEmbedded
+                      ? 'Usa las alternativas exactas abajo'
+                      : 'Permiso de ubicación desactivado'
+                    : 'No se pudo obtener el GPS'}
                 </div>
                 <p>{errorState.message}</p>
-                {isDenied && (
+                {isDenied && !isEmbedded && (
                   <p className="text-[11px] opacity-90">
-                    {isEmbedded
-                      ? 'Los teléfonos (especialmente iPhone) bloquean el GPS dentro de vistas previas. Usa las alternativas reales de abajo o copia el enlace para abrirlo directo en Safari / Chrome.'
-                      : 'En el candado o ajustes de tu navegador permite «Ubicación», o usa cualquiera de las alternativas de abajo.'}
+                    En el ícono de ajustes del navegador o en la app de Android activa «Ubicación», o elige tu punto exacto abajo.
                   </p>
                 )}
-                {isEmbedded && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyStandaloneUrl()}
-                    className="btn-3d btn-3d-glass mt-1 h-8 px-3 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5"
-                  >
-                    {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedLink ? 'Enlace copiado' : 'Copiar enlace para Safari / Chrome'}
-                  </button>
-                )}
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  {typeof window !== 'undefined' && window.AuraRutaNative?.openAppSettings && isDenied && (
+                    <button
+                      type="button"
+                      onClick={() => window.AuraRutaNative?.openAppSettings?.()}
+                      className="btn-3d btn-3d-primary h-8 px-3 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      Abrir permisos de Android
+                    </button>
+                  )}
+                  {isEmbedded && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyStandaloneUrl()}
+                      className="btn-3d btn-3d-glass h-8 px-3 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5"
+                    >
+                      {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedLink ? 'Enlace copiado' : 'Copiar enlace para abrir directo'}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
 
-          {/* Alternative 1: Real approximate city by internet connection (works even inside iframes!) */}
-          <button
-            type="button"
-            disabled={ipLoading}
-            onClick={() => void handleDetectByIp()}
-            className="btn-3d btn-3d-glass w-full h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-65"
-          >
-            {ipLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
-            ) : (
-              <Wifi className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-            )}
-            {ipLoading
-              ? 'Buscando tu ciudad por conexión...'
-              : 'Detectar mi ciudad por conexión (alternativa)'}
-          </button>
-
           {/* Detected / Picked Candidate Review & Save Field */}
           {candidate && (
-            <div className="rounded-2xl p-4 bg-emerald-500/10 border border-emerald-500/30 space-y-3">
+            <div
+              className={`rounded-2xl p-4 space-y-3 border ${
+                candidate.isApproximate
+                  ? 'bg-amber-500/12 border-amber-500/40'
+                  : 'bg-emerald-500/10 border-emerald-500/30'
+              }`}
+            >
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200">
-                  <Check className="w-4.5 h-4.5 shrink-0" />
+                <div
+                  className={`flex items-center gap-2 ${
+                    candidate.isApproximate
+                      ? 'text-amber-800 dark:text-amber-200'
+                      : 'text-emerald-800 dark:text-emerald-200'
+                  }`}
+                >
+                  {candidate.isApproximate ? (
+                    <AlertTriangle className="w-4.5 h-4.5 shrink-0" />
+                  ) : (
+                    <Check className="w-4.5 h-4.5 shrink-0" />
+                  )}
                   <span className="text-xs font-bold">
-                    {candidate.source === 'gps'
-                      ? 'Ubicación real detectada'
-                      : 'Ubicación seleccionada'}
+                    {candidate.isApproximate
+                      ? 'Ubicación aproximada (no exacta)'
+                      : candidate.source === 'gps'
+                      ? 'Ubicación GPS real de alta precisión'
+                      : 'Ubicación exacta seleccionada'}
                   </span>
                 </div>
                 {candidate.accuracyMeters !== null && (
-                  <span className="text-[11px] font-mono-num text-emerald-700 dark:text-emerald-300">
+                  <span
+                    className={`text-[11px] font-mono-num ${
+                      candidate.isApproximate
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
                     ±{Math.round(candidate.accuracyMeters)} m
                   </span>
                 )}
               </div>
+
+              {candidate.isApproximate && (
+                <p className="text-[11px] leading-snug text-amber-900 dark:text-amber-100">
+                  Esta lectura es aproximada por red o conexión y puede variar varios kilómetros. Arrastra el pin verde o toca «Seleccionar punto en el mapa» para ajustarla exactamente.
+                </p>
+              )}
 
               {/* Visible Coordinates & Approximate Address Field */}
               <div className="space-y-1">
@@ -777,8 +829,30 @@ export function LocationModal({
             className="btn-3d btn-3d-glass w-full h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-2"
           >
             <MapPin className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-            Seleccionar punto en el mapa
+            Seleccionar / ajustar punto exacto en el mapa
           </button>
+
+          {/* Last-resort IP fallback (only if GPS fails or permission is unavailable) */}
+          <div className="pt-2 border-t border-slate-900/8 dark:border-white/10 space-y-1.5">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 text-center">
+              Último respaldo si no hay GPS (solo ciudad aproximada):
+            </div>
+            <button
+              type="button"
+              disabled={ipLoading}
+              onClick={() => void handleDetectByIp()}
+              className="btn-3d btn-3d-glass w-full h-10 rounded-2xl text-[11px] font-semibold flex items-center justify-center gap-2 disabled:opacity-65 text-slate-700 dark:text-slate-200"
+            >
+              {ipLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
+              ) : (
+                <Wifi className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              )}
+              {ipLoading
+                ? 'Buscando ciudad aproximada...'
+                : 'Usar ciudad aproximada por IP (no exacta)'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

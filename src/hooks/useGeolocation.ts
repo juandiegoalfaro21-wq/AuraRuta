@@ -39,6 +39,7 @@ export type DetectGpsOutcome =
       point: LatLngPoint;
       accuracyMeters: number | null;
       timestampMs: number;
+      isApproximate?: boolean;
     }
   | {
       ok: false;
@@ -63,6 +64,76 @@ export interface UseGeolocationReturn extends GpsState {
   tripDistanceMeters: number;
   tripStartMs: number | null;
   avgSpeedKmh: number;
+}
+
+declare global {
+  interface Window {
+    AuraRutaNative?: {
+      hasLocationPermission?: () => boolean;
+      requestLocationPermission?: () => void;
+      openAppSettings?: () => void;
+      getLastKnownLocationJson?: () => string;
+    };
+  }
+}
+
+export function isEmbeddedFrame(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function readNativeAndroidLocation(): {
+  point: LatLngPoint;
+  accuracyMeters: number | null;
+  timestampMs: number;
+  isApproximate: boolean;
+} | null {
+  if (typeof window === 'undefined' || !window.AuraRutaNative?.getLastKnownLocationJson) {
+    return null;
+  }
+  try {
+    const raw = window.AuraRutaNative.getLastKnownLocationJson();
+    if (!raw) return null;
+    const data = JSON.parse(raw) as {
+      lat?: number;
+      lng?: number;
+      accuracy?: number;
+      time?: number;
+      provider?: string;
+    };
+    if (
+      typeof data.lat !== 'number' ||
+      typeof data.lng !== 'number' ||
+      !Number.isFinite(data.lat) ||
+      !Number.isFinite(data.lng) ||
+      data.lat < -90 ||
+      data.lat > 90 ||
+      data.lng < -180 ||
+      data.lng > 180
+    ) {
+      return null;
+    }
+    const accuracy =
+      typeof data.accuracy === 'number' && Number.isFinite(data.accuracy) && data.accuracy >= 0
+        ? data.accuracy
+        : null;
+    const timestampMs =
+      typeof data.time === 'number' && Number.isFinite(data.time) && data.time > 0
+        ? data.time
+        : Date.now();
+    return {
+      point: { lat: data.lat, lng: data.lng },
+      accuracyMeters: accuracy,
+      timestampMs,
+      isApproximate: accuracy !== null && accuracy > 150,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
@@ -103,11 +174,14 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
   const [speedSamples, setSpeedSamples] = useState<number[]>([]);
 
   const watchIdRef = useRef<number | null>(null);
-  const prevFixRef = useRef<{ point: LatLngPoint; timeMs: number } | null>(null);
+  const prevFixRef = useRef<{ point: LatLngPoint; timeMs: number; accuracy: number | null } | null>(null);
+  const lastGoodFixRef = useRef<{ point: LatLngPoint; timeMs: number; accuracy: number } | null>(null);
+  const speedEmaRef = useRef<number>(0);
   const tripPrevRef = useRef<LatLngPoint | null>(null);
   const isTripActiveRef = useRef(isTripActive);
   const hasPositionRef = useRef(Boolean(initialSaved.current));
   const usedLowAccuracyFallbackRef = useRef(false);
+  const highAccuracyRetryTimerRef = useRef<number | null>(null);
   const lastSavedWriteMsRef = useRef(0);
 
   useEffect(() => {
@@ -122,6 +196,10 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
   }, [isTripActive]);
 
   const stopWatch = useCallback(() => {
+    if (highAccuracyRetryTimerRef.current !== null) {
+      window.clearTimeout(highAccuracyRetryTimerRef.current);
+      highAccuracyRetryTimerRef.current = null;
+    }
     if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
@@ -144,7 +222,7 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
   }, []);
 
   const applyFix = useCallback(
-    (pos: GeolocationPosition) => {
+    (pos: GeolocationPosition, forceAccept = false) => {
       const nextPoint: LatLngPoint = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
@@ -152,27 +230,77 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
       const now = pos.timestamp || Date.now();
       const accuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
 
-      let speedKmh = 0;
-      if (typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed) && pos.coords.speed >= 0) {
-        speedKmh = pos.coords.speed * 3.6;
-      } else if (prevFixRef.current && (accuracy === null || accuracy <= 80)) {
+      // Reject coarse cell-tower/IP drift if we already have a fresh accurate GPS fix
+      if (
+        !forceAccept &&
+        accuracy !== null &&
+        accuracy > 250 &&
+        lastGoodFixRef.current &&
+        lastGoodFixRef.current.accuracy <= 100 &&
+        now - lastGoodFixRef.current.timeMs < 45000
+      ) {
+        return;
+      }
+
+      if (accuracy !== null && accuracy <= 100) {
+        lastGoodFixRef.current = { point: nextPoint, timeMs: now, accuracy };
+      }
+
+      // Compute real car speed (km/h):
+      // 1. Prefer hardware Doppler/fused coords.speed (most accurate in cars/phones)
+      // 2. Fallback to real GPS displacement when coords.speed is missing/null OR stuck at 0 while moving
+      const rawSpeedMs =
+        typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed) && pos.coords.speed >= 0
+          ? pos.coords.speed
+          : null;
+      const sensorSpeedKmh = rawSpeedMs !== null ? rawSpeedMs * 3.6 : null;
+
+      let displacementSpeedKmh: number | null = null;
+      if (prevFixRef.current && (accuracy === null || accuracy <= 65)) {
         const dtSec = (now - prevFixRef.current.timeMs) / 1000;
-        if (dtSec >= 1.5 && dtSec <= 25) {
+        if (dtSec >= 0.6 && dtSec <= 20) {
           const moved = haversineMeters(prevFixRef.current.point, nextPoint);
-          if (moved >= 5) {
-            speedKmh = Math.min(260, (moved / dtSec) * 3.6);
+          const jitterFloor = Math.max(3.5, Math.min(10, (accuracy ?? 8) * 0.35));
+          if (moved >= jitterFloor) {
+            const est = (moved / dtSec) * 3.6;
+            if (est <= 260) {
+              displacementSpeedKmh = est;
+            }
+          } else {
+            displacementSpeedKmh = 0;
           }
         }
       }
-      const roundedSpeed = speedKmh < 1.8 ? 0 : Math.round(speedKmh);
+
+      let rawSpeedKmh = 0;
+      if (sensorSpeedKmh !== null && sensorSpeedKmh > 0.5 && sensorSpeedKmh <= 260) {
+        rawSpeedKmh = sensorSpeedKmh;
+      } else if (displacementSpeedKmh !== null && (sensorSpeedKmh === null || (accuracy !== null && accuracy <= 35 && displacementSpeedKmh >= 4))) {
+        rawSpeedKmh = displacementSpeedKmh;
+      } else if (sensorSpeedKmh !== null) {
+        rawSpeedKmh = sensorSpeedKmh;
+      }
+
+      // Light smoothing so real car acceleration & braking stay crisp without jitter
+      let smoothed = 0;
+      if (rawSpeedKmh < 1.8) {
+        smoothed = 0;
+        speedEmaRef.current = 0;
+      } else {
+        const prevEma = speedEmaRef.current;
+        const alpha = prevEma === 0 ? 1 : rawSpeedKmh > prevEma ? 0.65 : 0.5;
+        smoothed = prevEma + alpha * (rawSpeedKmh - prevEma);
+        speedEmaRef.current = smoothed;
+      }
+      const roundedSpeed = smoothed < 1.8 ? 0 : Math.round(smoothed);
 
       let nextHeading =
-        typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+        typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading) && pos.coords.heading >= 0
           ? pos.coords.heading
           : null;
       if (nextHeading === null && prevFixRef.current) {
         const moved = haversineMeters(prevFixRef.current.point, nextPoint);
-        if (moved >= 6) {
+        if (moved >= 5) {
           const y =
             Math.sin(((nextPoint.lng - prevFixRef.current.point.lng) * Math.PI) / 180) *
             Math.cos((nextPoint.lat * Math.PI) / 180);
@@ -205,7 +333,7 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
       }
 
       const isFirstRealFix = !hasPositionRef.current;
-      prevFixRef.current = { point: nextPoint, timeMs: now };
+      prevFixRef.current = { point: nextPoint, timeMs: now, accuracy };
       hasPositionRef.current = true;
       markLocationPromptSeen();
       persistFix(nextPoint, accuracy, isFirstRealFix);
@@ -232,9 +360,9 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
       stopWatch();
 
       watchIdRef.current = navigator.geolocation.watchPosition(
-        applyFix,
+        (pos) => applyFix(pos, false),
         (err) => {
-          // If high-accuracy times out or is unavailable on desktop/iframe, automatically fall back to network/WiFi positioning!
+          // Temporary fallback to network/WiFi positioning if high-accuracy times out; retry high-accuracy shortly!
           if (
             highAccuracy &&
             !usedLowAccuracyFallbackRef.current &&
@@ -242,6 +370,10 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
           ) {
             usedLowAccuracyFallbackRef.current = true;
             attachWatch(false);
+            highAccuracyRetryTimerRef.current = window.setTimeout(() => {
+              usedLowAccuracyFallbackRef.current = false;
+              attachWatch(true);
+            }, 25000);
             return;
           }
 
@@ -285,8 +417,8 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
         },
         {
           enableHighAccuracy: highAccuracy,
-          maximumAge: highAccuracy ? 15000 : 300000,
-          timeout: highAccuracy ? 12000 : 20000,
+          maximumAge: highAccuracy ? 0 : 15000,
+          timeout: highAccuracy ? 15000 : 15000,
         }
       );
     },
@@ -321,11 +453,10 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
         needsOneTimeSetup: prev.needsOneTimeSetup,
       }));
 
-      // Fast non-blocking warm-up fix (uses WiFi/cached cell position immediately so user never waits)
+      // Request fresh high-accuracy GPS fix first (never return a 10-minute stale cell location)
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          applyFix(pos);
-          // Upgrade smoothly to continuous tracking after warm-up fix succeeds
+          applyFix(pos, true);
           attachWatch(true);
         },
         (err) => {
@@ -344,14 +475,18 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
             }));
             return;
           }
-          // Try watch with low-accuracy network positioning right away
+          // Try watch with network positioning briefly, then upgrade back to high-accuracy GPS
           usedLowAccuracyFallbackRef.current = true;
           attachWatch(false);
+          highAccuracyRetryTimerRef.current = window.setTimeout(() => {
+            usedLowAccuracyFallbackRef.current = false;
+            attachWatch(true);
+          }, 20000);
         },
         {
-          enableHighAccuracy: false,
-          maximumAge: 600000,
-          timeout: 7000,
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 15000,
         }
       );
     },
@@ -381,13 +516,22 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
 
           if (perm.state === 'denied') {
             if (!hasSaved) {
-              setState((prev) => ({
-                ...prev,
-                status: 'denied',
-                needsOneTimeSetup: true,
-                errorMessage:
-                  'Permiso GPS desactivado en el navegador. Elige tu ubicación una sola vez para guardarla y navegar siempre sin cortes.',
-              }));
+              if (isEmbeddedFrame()) {
+                setState((prev) => ({
+                  ...prev,
+                  status: 'prompt',
+                  needsOneTimeSetup: true,
+                  errorMessage: null,
+                }));
+              } else {
+                setState((prev) => ({
+                  ...prev,
+                  status: 'denied',
+                  needsOneTimeSetup: true,
+                  errorMessage:
+                    'Puedes activar el GPS en los ajustes o elegir tu ubicación exacta en el mapa o buscador.',
+                }));
+              }
             }
             return;
           }
@@ -409,8 +553,8 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
         }
       }
 
-      // If no Permissions API: silently start only if we don't have a saved location yet
-      if (!hasSaved) {
+      // If no Permissions API: silently start only if we don't have a saved location yet and not inside an embedded preview iframe
+      if (!hasSaved && !isEmbeddedFrame()) {
         requestLocation(false);
       }
     };
@@ -424,83 +568,168 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
 
   const detectRealGps = useCallback(
     (onFallbackStart?: () => void): Promise<DetectGpsOutcome> => {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        return Promise.resolve({
-          ok: false,
-          reason: 'unsupported',
-          message:
-            'Tu navegador o dispositivo no ofrece GPS. Busca tu dirección manualmente o toca un punto en el mapa.',
+      const nativeBridge = typeof window !== 'undefined' ? window.AuraRutaNative : undefined;
+
+      const tryNativeLocationFallback = (): DetectGpsOutcome | null => {
+        const nativeFix = readNativeAndroidLocation();
+        if (!nativeFix) return null;
+        if (!nativeFix.isApproximate || !hasPositionRef.current) {
+          saveSavedLocation({
+            lat: nativeFix.point.lat,
+            lng: nativeFix.point.lng,
+            label: nativeFix.isApproximate ? 'Ubicación aproximada' : 'Mi ubicación GPS',
+            source: 'gps',
+            accuracyMeters: nativeFix.accuracyMeters,
+            updatedAtMs: nativeFix.timestampMs,
+          });
+          markLocationPromptSeen();
+          hasPositionRef.current = true;
+          prevFixRef.current = {
+            point: nativeFix.point,
+            timeMs: nativeFix.timestampMs,
+            accuracy: nativeFix.accuracyMeters,
+          };
+          setState({
+            position: nativeFix.point,
+            accuracyMeters: nativeFix.accuracyMeters,
+            heading: null,
+            speedKmh: 0,
+            status: 'active',
+            savedLocationLabel: nativeFix.isApproximate ? 'Ubicación aproximada' : 'Mi ubicación GPS',
+            locationSource: 'gps',
+            errorMessage: null,
+            lastUpdatedMs: nativeFix.timestampMs,
+            needsOneTimeSetup: false,
+          });
+        }
+        return {
+          ok: true,
+          point: nativeFix.point,
+          accuracyMeters: nativeFix.accuracyMeters,
+          timestampMs: nativeFix.timestampMs,
+          isApproximate: nativeFix.isApproximate,
+        };
+      };
+
+      const runWebGeolocation = (): Promise<DetectGpsOutcome> => {
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+          const nativeFallback = tryNativeLocationFallback();
+          if (nativeFallback) return Promise.resolve(nativeFallback);
+          return Promise.resolve({
+            ok: false,
+            reason: 'unsupported',
+            message:
+              'Este dispositivo no ofrece GPS directo aquí. Usa cualquiera de las alternativas reales de abajo para agregar tu ubicación.',
+          });
+        }
+
+        // Invoke getCurrentPosition synchronously inside the user's tap gesture
+        // so browsers reliably display the native permission prompt.
+        return new Promise<DetectGpsOutcome>((resolve) => {
+          const handleSuccess = (pos: GeolocationPosition, isApproximate: boolean) => {
+            const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
+            const approx = isApproximate || (acc !== null && acc > 250);
+            // Never overwrite an already-saved accurate GPS fix with a coarse fallback reading
+            if (!approx || !hasPositionRef.current) {
+              applyFix(pos, !approx);
+            }
+            if (!approx) {
+              attachWatch(true);
+            }
+            resolve({
+              ok: true,
+              point: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+              accuracyMeters: acc,
+              timestampMs: pos.timestamp || Date.now(),
+              isApproximate: approx,
+            });
+          };
+
+          const mapError = (err: GeolocationPositionError): DetectGpsOutcome => {
+            const nativeFallback = tryNativeLocationFallback();
+            if (nativeFallback) return nativeFallback;
+            if (err.code === err.PERMISSION_DENIED) {
+              markLocationPromptSeen();
+              if (isEmbeddedFrame()) {
+                return {
+                  ok: false,
+                  reason: 'denied',
+                  message:
+                    'Esta vista previa del navegador no permite activar el GPS directo. Puedes agregar tu ubicación exacta usando cualquiera de las alternativas de abajo.',
+                };
+              }
+              return {
+                ok: false,
+                reason: 'denied',
+                message:
+                  'Activa el permiso de ubicación en tu navegador o app y pulsa «Permitir ubicación / Reintentar», o elige una alternativa abajo.',
+              };
+            }
+            if (err.code === err.POSITION_UNAVAILABLE) {
+              return {
+                ok: false,
+                reason: 'unavailable',
+                message:
+                  'No pudimos obtener señal GPS en este momento. Reintenta al aire libre, busca tu dirección o elígela en el mapa.',
+              };
+            }
+            return {
+              ok: false,
+              reason: 'timeout',
+              message:
+                'La búsqueda de GPS tardó demasiado. Puedes reintentar, buscar tu dirección manualmente o seleccionarla en el mapa.',
+            };
+          };
+
+          navigator.geolocation.getCurrentPosition(
+            (pos) => handleSuccess(pos, false),
+            (err) => {
+              if (err.code === err.PERMISSION_DENIED) {
+                resolve(mapError(err));
+                return;
+              }
+              // High accuracy failed or timed out — try network/WiFi positioning fallback marked clearly as approximate
+              onFallbackStart?.();
+              navigator.geolocation.getCurrentPosition(
+                (pos2) => handleSuccess(pos2, true),
+                (err2) => {
+                  resolve(mapError(err2));
+                },
+                {
+                  enableHighAccuracy: false,
+                  maximumAge: 0,
+                  timeout: 12000,
+                }
+              );
+            },
+            {
+              enableHighAccuracy: true,
+              maximumAge: 0,
+              timeout: 15000,
+            }
+          );
+        });
+      };
+
+      // In Android APK, if native permission isn't granted yet, trigger the native Android prompt first
+      if (nativeBridge?.hasLocationPermission && !nativeBridge.hasLocationPermission() && nativeBridge.requestLocationPermission) {
+        return new Promise<DetectGpsOutcome>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            window.removeEventListener('auraruta-location-perm', onPerm);
+            window.clearTimeout(timer);
+            void runWebGeolocation().then(resolve);
+          };
+          const onPerm = () => finish();
+          const timer = window.setTimeout(finish, 18000);
+          window.addEventListener('auraruta-location-perm', onPerm, { once: true });
+          nativeBridge.requestLocationPermission?.();
         });
       }
 
-      // Invoke getCurrentPosition synchronously inside the user's tap gesture
-      // so iOS Safari and Android Chrome reliably display the native permission prompt.
-      return new Promise<DetectGpsOutcome>((resolve) => {
-        const handleSuccess = (pos: GeolocationPosition) => {
-          applyFix(pos);
-          attachWatch(true);
-          resolve({
-            ok: true,
-            point: { lat: pos.coords.latitude, lng: pos.coords.longitude },
-            accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
-            timestampMs: pos.timestamp || Date.now(),
-          });
-        };
-
-        const mapError = (err: GeolocationPositionError): DetectGpsOutcome => {
-          if (err.code === err.PERMISSION_DENIED) {
-            markLocationPromptSeen();
-            return {
-              ok: false,
-              reason: 'denied',
-              message:
-                'Permiso de ubicación denegado. Actívalo en los ajustes de tu navegador/teléfono y pulsa "Permitir ubicación / Reintentar".',
-            };
-          }
-          if (err.code === err.POSITION_UNAVAILABLE) {
-            return {
-              ok: false,
-              reason: 'unavailable',
-              message:
-                'No pudimos obtener señal GPS en este momento. Reintenta al aire libre, busca tu dirección o elígela en el mapa.',
-            };
-          }
-          return {
-            ok: false,
-            reason: 'timeout',
-            message:
-              'La búsqueda de GPS tardó demasiado. Puedes reintentar, buscar tu dirección manualmente o seleccionarla en el mapa.',
-          };
-        };
-
-        navigator.geolocation.getCurrentPosition(
-          handleSuccess,
-          (err) => {
-            if (err.code === err.PERMISSION_DENIED) {
-              resolve(mapError(err));
-              return;
-            }
-            // High accuracy failed or timed out — try network/WiFi positioning fallback
-            onFallbackStart?.();
-            navigator.geolocation.getCurrentPosition(
-              handleSuccess,
-              (err2) => {
-                resolve(mapError(err2));
-              },
-              {
-                enableHighAccuracy: false,
-                maximumAge: 60000,
-                timeout: 12000,
-              }
-            );
-          },
-          {
-            enableHighAccuracy: true,
-            maximumAge: 0,
-            timeout: 10000,
-          }
-        );
-      });
+      return runWebGeolocation();
     },
     [applyFix, attachWatch]
   );
@@ -525,7 +754,13 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
       });
       markLocationPromptSeen();
       hasPositionRef.current = true;
-      prevFixRef.current = { point, timeMs: now };
+      prevFixRef.current = { point, timeMs: now, accuracy: accuracyMeters };
+      speedEmaRef.current = 0;
+      if (source === 'gps' && accuracyMeters !== null && accuracyMeters <= 100) {
+        lastGoodFixRef.current = { point, timeMs: now, accuracy: accuracyMeters };
+      } else if (source === 'manual') {
+        lastGoodFixRef.current = null;
+      }
       lastSavedWriteMsRef.current = now;
 
       setState({
@@ -562,6 +797,8 @@ export function useGeolocation(isTripActive: boolean): UseGeolocationReturn {
     clearSavedLocation();
     hasPositionRef.current = false;
     prevFixRef.current = null;
+    lastGoodFixRef.current = null;
+    speedEmaRef.current = 0;
     setState({
       position: null,
       accuracyMeters: null,

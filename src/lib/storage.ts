@@ -17,12 +17,26 @@ const KEYS = {
   prefs: 'auraruta_prefs_v1',
   favorites: 'auraruta_favorites_v1',
   history: 'auraruta_history_v1',
-  savedLocation: 'auraruta_saved_location_v1',
-  locationPromptDismissed: 'auraruta_loc_prompt_v1',
+  savedLocation: 'auraruta_saved_location_v2',
+  locationPromptDismissed: 'auraruta_loc_prompt_v2',
 };
+
+const LEGACY_KEYS = [
+  'auraruta_saved_location_v1',
+  'auraruta_loc_prompt_v1',
+];
+
+function purgeLegacyLocationKeys(): void {
+  try {
+    LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+}
 
 export function loadSavedLocation(): SavedUserLocation | null {
   try {
+    purgeLegacyLocationKeys();
     const raw = localStorage.getItem(KEYS.savedLocation);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedUserLocation>;

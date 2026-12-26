@@ -192,18 +192,18 @@ jobs:
           print('AndroidManifest.xml actualizado correctamente para todos los dispositivos Android modernos.')
           PYEOF
 
-          # Configurar versión oficial v3.1.0 en Android Gradle
+          # Configurar versión oficial v4.5.5 en Android Gradle
           GRADLE_FILE="/tmp/cap-app/android/app/build.gradle"
           python3 - "$GRADLE_FILE" <<'PYEOF'
           import re, sys
           path = sys.argv[1]
           with open(path, 'r', encoding='utf-8') as f:
               txt = f.read()
-          txt = re.sub(r'versionCode\s+\d+', 'versionCode 30100', txt)
-          txt = re.sub(r'versionName\s+"[^"]*"', 'versionName "3.1.0"', txt)
+          txt = re.sub(r'versionCode\s+\d+', 'versionCode 40505', txt)
+          txt = re.sub(r'versionName\s+"[^"]*"', 'versionName "4.5.5"', txt)
           with open(path, 'w', encoding='utf-8') as f:
               f.write(txt)
-          print('Versión Android actualizada a v3.1.0 (versionCode 30100).')
+          print('Versión Android actualizada a v4.5.5 (versionCode 40505).')
           PYEOF
 
           # Inyectar puente nativo Android TextToSpeech (window.AuraRutaTTS) multi-idioma dentro del APK
@@ -213,11 +213,16 @@ jobs:
           package com.auraruta.app;
 
           import android.Manifest;
+          import android.content.Intent;
           import android.content.pm.PackageManager;
+          import android.location.Location;
+          import android.location.LocationManager;
           import android.media.AudioAttributes;
           import android.media.AudioManager;
+          import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
+          import android.provider.Settings;
           import android.speech.tts.TextToSpeech;
           import android.view.WindowManager;
           import android.webkit.JavascriptInterface;
@@ -235,6 +240,7 @@ jobs:
               private TextToSpeech tts;
               private volatile boolean ttsReady = false;
               private volatile String currentLangTag = "es-MX";
+              private volatile boolean permissionRequestedOnce = false;
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
@@ -263,12 +269,21 @@ jobs:
                           WebSettings settings = webView.getSettings();
                           settings.setMediaPlaybackRequiresUserGesture(false);
                           settings.setJavaScriptCanOpenWindowsAutomatically(true);
+                          settings.setGeolocationEnabled(true);
                           webView.addJavascriptInterface(new AuraRutaTTSBridge(), "AuraRutaTTS");
+                          webView.addJavascriptInterface(new AuraRutaNativeBridge(), "AuraRutaNative");
                       }
                   } catch (Throwable ignored) {
                   }
 
                   requestRuntimePermissionsIfNeeded();
+              }
+
+              private boolean hasAnyLocationPermission() {
+                  return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                      == PackageManager.PERMISSION_GRANTED
+                      || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                      == PackageManager.PERMISSION_GRANTED;
               }
 
               private void requestRuntimePermissionsIfNeeded() {
@@ -284,11 +299,30 @@ jobs:
                       }
                   }
                   if (!missing.isEmpty()) {
+                      permissionRequestedOnce = true;
                       ActivityCompat.requestPermissions(
                           this,
                           missing.toArray(new String[0]),
                           PERMISSION_REQUEST_CODE
                       );
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == PERMISSION_REQUEST_CODE) {
+                      final boolean locGranted = hasAnyLocationPermission();
+                      runOnUiThread(() -> {
+                          try {
+                              if (getBridge() != null && getBridge().getWebView() != null) {
+                                  String js = "window.dispatchEvent(new CustomEvent('auraruta-location-perm', { detail: { granted: "
+                                      + (locGranted ? "true" : "false") + " } }));";
+                                  getBridge().getWebView().evaluateJavascript(js, null);
+                              }
+                          } catch (Throwable ignored) {
+                          }
+                      });
                   }
               }
 
@@ -453,6 +487,111 @@ jobs:
                       });
                   }
               }
+
+              public final class AuraRutaNativeBridge {
+                  @JavascriptInterface
+                  public boolean hasLocationPermission() {
+                      return hasAnyLocationPermission();
+                  }
+
+                  @JavascriptInterface
+                  public void requestLocationPermission() {
+                      runOnUiThread(() -> {
+                          try {
+                              if (hasAnyLocationPermission()) {
+                                  if (getBridge() != null && getBridge().getWebView() != null) {
+                                      getBridge().getWebView().evaluateJavascript(
+                                          "window.dispatchEvent(new CustomEvent('auraruta-location-perm', { detail: { granted: true } }));",
+                                          null
+                                      );
+                                  }
+                                  return;
+                              }
+                              boolean canAskFine = ActivityCompat.shouldShowRequestPermissionRationale(
+                                  MainActivity.this,
+                                  Manifest.permission.ACCESS_FINE_LOCATION
+                              );
+                              boolean canAskCoarse = ActivityCompat.shouldShowRequestPermissionRationale(
+                                  MainActivity.this,
+                                  Manifest.permission.ACCESS_COARSE_LOCATION
+                              );
+                              if (!permissionRequestedOnce || canAskFine || canAskCoarse) {
+                                  permissionRequestedOnce = true;
+                                  ActivityCompat.requestPermissions(
+                                      MainActivity.this,
+                                      new String[] {
+                                          Manifest.permission.ACCESS_FINE_LOCATION,
+                                          Manifest.permission.ACCESS_COARSE_LOCATION
+                                      },
+                                      PERMISSION_REQUEST_CODE
+                                  );
+                              } else {
+                                  openAppSettings();
+                              }
+                          } catch (Throwable ignored) {
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void openAppSettings() {
+                      runOnUiThread(() -> {
+                          try {
+                              Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                              intent.setData(Uri.fromParts("package", getPackageName(), null));
+                              intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              startActivity(intent);
+                          } catch (Throwable ignored) {
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public String getLastKnownLocationJson() {
+                      if (!hasAnyLocationPermission()) {
+                          return "";
+                      }
+                      try {
+                          LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+                          if (lm == null) return "";
+                          Location best = null;
+                          String[] providers = new String[] {
+                              LocationManager.GPS_PROVIDER,
+                              LocationManager.NETWORK_PROVIDER,
+                              LocationManager.PASSIVE_PROVIDER
+                          };
+                          for (String provider : providers) {
+                              try {
+                                  Location loc = lm.getLastKnownLocation(provider);
+                                  if (loc == null) continue;
+                                  if (best == null) {
+                                      best = loc;
+                                  } else {
+                                      long ageDiff = loc.getTime() - best.getTime();
+                                      boolean muchNewer = ageDiff > 120000L;
+                                      boolean muchOlder = ageDiff < -120000L;
+                                      boolean moreAccurate = loc.hasAccuracy() && (!best.hasAccuracy() || loc.getAccuracy() < best.getAccuracy());
+                                      if (muchNewer || (!muchOlder && moreAccurate)) {
+                                          best = loc;
+                                      }
+                                  }
+                              } catch (SecurityException ignored) {
+                              } catch (Throwable ignored) {
+                              }
+                          }
+                          if (best == null) return "";
+                          String prov = best.getProvider() != null ? best.getProvider() : "unknown";
+                          float acc = best.hasAccuracy() ? best.getAccuracy() : -1f;
+                          return "{\"lat\":" + best.getLatitude()
+                              + ",\"lng\":" + best.getLongitude()
+                              + ",\"accuracy\":" + acc
+                              + ",\"time\":" + best.getTime()
+                              + ",\"provider\":\"" + prov + "\"}";
+                      } catch (Throwable ignored) {
+                          return "";
+                      }
+                  }
+              }
           }
           JAVAEOF
 
@@ -523,23 +662,23 @@ jobs:
       - name: Subir APK como Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AuraRuta-APK-v3.1.0
+          name: AuraRuta-APK-v4.5.5
           path: AuraRuta.apk
           retention-days: 90
 
       - name: Publicar APK en GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.1.0
-          name: AuraRuta Android v3.1.0
+          tag_name: v4.5.5
+          name: AuraRuta Android v4.5.5
           body: |
-            Instalador APK **AuraRuta v3.1.0** compilado automáticamente para Android.
+            Instalador APK **AuraRuta v4.5.5** compilado automáticamente para Android.
 
-            **Novedades v3.1.0:**
+            **Novedades v4.5.5:**
+            - **Exploración libre del mapa:** al alejar o mover el mapa para verlo completo en grande, ya no se regresa solo al punto del carro.
+            - **Nuevo cuadro «Punto fijo»:** botón táctil para volver de inmediato a tu carro/ubicación y reactivar el seguimiento.
             - Selector global **Cambiar idioma** con **123 idiomas del mundo**: traduce toda la interfaz, los mapas e indicaciones de Google Maps, el micrófono y la voz hablada de Sofía (con soporte RTL).
-            - Puente nativo Android `TextToSpeech` multi-idioma (`setLanguage` dinámico) para que Sofía hable en cualquier idioma dentro del APK.
-            - Compatibilidad completa con teléfonos, plegables y tablets Android modernos.
-            - Inicio de ruta mejorado, tonos de alerta y búsqueda real de rutas alternas por distintos lados.
+            - Puente nativo Android `TextToSpeech` multi-idioma (`setLanguage` dinámico) y compatibilidad completa con teléfonos, plegables y tablets Android modernos.
 
             Descarga **AuraRuta.apk**, ábrelo en tu teléfono y acepta permitir instalación de apps desconocidas si Android lo solicita.
           files: AuraRuta.apk

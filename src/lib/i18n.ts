@@ -242,6 +242,10 @@ export const BASE_STRINGS = {
   pickOnMapBanner: 'Toca cualquier punto del mapa para fijar tu ubicación',
   trafficShownToast: 'Capa de tráfico activada.',
   trafficHiddenToast: 'Capa de tráfico oculta.',
+  fixedPoint: 'Punto fijo',
+  fixedPointLocked: 'Fijo en el carro',
+  fixedPointFree: 'Ir al carro',
+  fixedPointToast: 'Enfocado en tu carro (Punto fijo).',
 } as const;
 
 export type I18nKey = keyof typeof BASE_STRINGS;
@@ -466,6 +470,10 @@ const EN_DICT: Record<I18nKey, string> = {
   pickOnMapBanner: 'Tap any point on the map to set your location',
   trafficShownToast: 'Traffic layer enabled.',
   trafficHiddenToast: 'Traffic layer hidden.',
+  fixedPoint: 'Fixed point',
+  fixedPointLocked: 'Locked on car',
+  fixedPointFree: 'Go to car',
+  fixedPointToast: 'Centered on your car (Fixed point).',
 };
 
 // Built-in instant dictionaries for top global languages (100% offline-ready)

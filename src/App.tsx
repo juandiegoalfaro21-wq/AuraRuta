@@ -14,6 +14,7 @@ import {
   Globe,
   Layers,
   Loader2,
+  LocateFixed,
   LogIn,
   Menu,
   Navigation,
@@ -40,7 +41,7 @@ import { RouteController, type VoiceSearchRequest } from './components/RouteCont
 import { SearchBar, type SelectedDestination } from './components/SearchBar';
 import { SpeedometerWidget } from './components/SpeedometerWidget';
 import { useFirestoreData } from './hooks/useFirestoreData';
-import { useGeolocation } from './hooks/useGeolocation';
+import { isEmbeddedFrame, useGeolocation } from './hooks/useGeolocation';
 import { signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   countReportsAlongRoute,
@@ -75,67 +76,112 @@ const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undef
 
 const FALLBACK_CENTER: LatLngPoint = { lat: 19.4326, lng: -99.1332 }; // Neutral world view until GPS resolves
 
+interface RecenterRequest {
+  id: number;
+  point: LatLngPoint | null;
+  zoom?: number;
+}
+
 function MapCameraHelper({
   gpsPosition,
+  fallbackPosition,
   previewPosition,
   followGps,
-  onUserDrag,
+  onUserExplore,
   onCenterChange,
-  recenterSignal,
+  recenterRequest,
 }: {
   gpsPosition: LatLngPoint | null;
+  fallbackPosition: LatLngPoint | null;
   previewPosition: LatLngPoint | null;
   followGps: boolean;
-  onUserDrag: () => void;
+  onUserExplore: () => void;
   onCenterChange: (pt: LatLngPoint) => void;
-  recenterSignal: number;
+  recenterRequest: RecenterRequest | null;
 }) {
   const map = useMap();
   const hasAutoCenteredRef = useRef(false);
+  const programmaticMoveUntilRef = useRef(0);
+  // Updated synchronously during render so recenter never reads a stale coordinate!
+  const latestTargetRef = useRef<LatLngPoint | null>(gpsPosition ?? fallbackPosition);
+  latestTargetRef.current = gpsPosition ?? fallbackPosition;
 
-  // Initial auto-center on first real GPS fix
+  const markProgrammaticMove = useCallback((ms = 900) => {
+    programmaticMoveUntilRef.current = Date.now() + ms;
+  }, []);
+
+  // Initial auto-center ONCE on first real GPS fix
   useEffect(() => {
     if (!map || !gpsPosition || hasAutoCenteredRef.current) return;
     hasAutoCenteredRef.current = true;
+    markProgrammaticMove(1000);
     map.panTo(gpsPosition);
     map.setZoom(15);
-  }, [map, gpsPosition]);
+  }, [map, gpsPosition, markProgrammaticMove]);
 
   // Pan smoothly to detected/picked preview location while LocationModal is open
   useEffect(() => {
     if (!map || !previewPosition) return;
+    markProgrammaticMove(900);
     map.panTo(previewPosition);
     const currentZoom = map.getZoom() ?? 12;
     if (currentZoom < 15) map.setZoom(15);
-  }, [map, previewPosition]);
+  }, [map, previewPosition, markProgrammaticMove]);
 
-  // Recenter button trigger
+  // Explicit recenter trigger ("Punto fijo", GPS detect, save location, start route)
+  // Always centers on the EXACT requested point (never a stale ref or wrong spot!)
   useEffect(() => {
-    if (!map || recenterSignal === 0) return;
-    if (gpsPosition) {
-      map.panTo(gpsPosition);
-      map.setZoom(16);
+    if (!map || !recenterRequest) return;
+    const target = recenterRequest.point ?? latestTargetRef.current;
+    if (target) {
+      markProgrammaticMove(1000);
+      map.panTo(target);
+      map.setZoom(recenterRequest.zoom ?? 16);
     }
-  }, [map, recenterSignal, gpsPosition]);
+  }, [map, recenterRequest, markProgrammaticMove]);
 
-  // Keep centered while following GPS in active navigation
+  // Keep centered while Punto fijo is actively following GPS in navigation (never changes zoom!)
   useEffect(() => {
     if (!map || !gpsPosition || !followGps) return;
+    markProgrammaticMove(700);
     map.panTo(gpsPosition);
-  }, [map, gpsPosition, followGps]);
+  }, [map, gpsPosition, followGps, markProgrammaticMove]);
 
+  // Unlock free exploration immediately when user drags, scrolls wheel, pinches, or zooms out
   useEffect(() => {
     if (!map) return;
-    const dragListener = map.addListener('dragstart', onUserDrag);
+
+    const dragListener = map.addListener('dragstart', () => {
+      onUserExplore();
+    });
+
+    const zoomListener = map.addListener('zoom_changed', () => {
+      if (Date.now() > programmaticMoveUntilRef.current) {
+        onUserExplore();
+      }
+    });
+
     const idleListener = map.addListener('idle', () => {
       const c = map.getCenter();
       if (c) onCenterChange({ lat: c.lat(), lng: c.lng() });
     });
+
+    const mapDiv = map.getDiv();
+    const handleWheel = () => onUserExplore();
+    const handleTouchMove = (ev: TouchEvent) => {
+      if (ev.touches.length >= 2) onUserExplore();
+    };
+    mapDiv?.addEventListener('wheel', handleWheel, { passive: true });
+    mapDiv?.addEventListener('touchmove', handleTouchMove, { passive: true });
+
     return () => {
       dragListener.remove();
+      zoomListener.remove();
       idleListener.remove();
+      mapDiv?.removeEventListener('wheel', handleWheel);
+      mapDiv?.removeEventListener('touchmove', handleTouchMove);
     };
-  }, [map, onUserDrag, onCenterChange]);
+  }, [map, onUserExplore, onCenterChange]);
 
   return null;
 }
@@ -181,7 +227,16 @@ export default function App() {
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [isNavigating, setIsNavigating] = useState(false);
   const [followGps, setFollowGps] = useState(true);
-  const [recenterSignal, setRecenterSignal] = useState(0);
+  const [recenterRequest, setRecenterRequest] = useState<RecenterRequest | null>(null);
+  const recenterCounterRef = useRef(0);
+  const requestRecenter = useCallback((point?: LatLngPoint | null, zoom = 16) => {
+    recenterCounterRef.current += 1;
+    setRecenterRequest({
+      id: recenterCounterRef.current,
+      point: point ?? null,
+      zoom,
+    });
+  }, []);
   const [routeRefreshToken, setRouteRefreshToken] = useState(0);
   const [voiceSearchRequest, setVoiceSearchRequest] = useState<VoiceSearchRequest | null>(null);
   const [mapCenter, setMapCenter] = useState<LatLngPoint>(FALLBACK_CENTER);
@@ -199,6 +254,7 @@ export default function App() {
   const [manualSpeedLimit, setManualSpeedLimit] = useState<number | null>(null);
   const [avatarVisible, setAvatarVisible] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [locationPromptHiddenSession, setLocationPromptHiddenSession] = useState(false);
   const [locationDetecting, setLocationDetecting] = useState(false);
   const [locationFallbackNote, setLocationFallbackNote] = useState(false);
   const [locationModalError, setLocationModalError] = useState<{
@@ -451,7 +507,7 @@ export default function App() {
     setIsNavigating(true);
     setAvatarVisible(true);
     setFollowGps(true);
-    setRecenterSignal((c) => c + 1);
+    requestRecenter(originPoint, 16);
     showToast(t('routeStartedToast', { dest: destination.label }));
 
     // Instant chime guarantees audible confirmation even while TTS initializes inside APK
@@ -524,20 +580,21 @@ export default function App() {
         const next: CandidateLocation = {
           point: outcome.point,
           address: `Coordenadas: ${outcome.point.lat.toFixed(6)}, ${outcome.point.lng.toFixed(6)}`,
-          label: 'Mi ubicación GPS',
+          label: outcome.isApproximate ? 'Ubicación aproximada' : 'Mi ubicación GPS',
           source: 'gps',
           accuracyMeters: outcome.accuracyMeters,
+          isApproximate: Boolean(outcome.isApproximate),
         };
         setLocationCandidate(next);
         setLocationPreviewPoint(outcome.point);
         setLocationModalError(null);
-        setRecenterSignal((c) => c + 1);
+        requestRecenter(outcome.point, outcome.isApproximate ? 12 : 16);
       } else {
         setLocationModalError({ reason: outcome.reason, message: outcome.message });
       }
     });
     return promise;
-  }, [geo]);
+  }, [geo, requestRecenter]);
 
   const handleSofiaVoiceInput = useCallback(
     (rawText: string): string => {
@@ -570,7 +627,7 @@ export default function App() {
       if (/\b(centra|centrame|donde estoy|mi ubicacion|en que lugar estoy)\b/.test(norm)) {
         if (geo.position) {
           setFollowGps(true);
-          setRecenterSignal((c) => c + 1);
+          requestRecenter(geo.position, 16);
           const where = geo.savedLocationLabel || 'tu ubicación actual';
           return nextTurnPhrase
             ? `Mapa centrado en ${where}. ${nextTurnPhrase}`
@@ -887,17 +944,28 @@ export default function App() {
       setPickingLocationOnMap(false);
       setLocationModalError(null);
       setLocationFallbackNote(false);
-      if (geo.position) {
-        setFollowGps(true);
-        setRecenterSignal((c) => c + 1);
-      }
       setLocationModalOpen(true);
-      if (autoDetectWhenEmpty && !geo.position) {
+      if (autoDetectWhenEmpty && !geo.position && !isEmbeddedFrame()) {
         void handleTriggerGpsDetect();
       }
     },
     [geo.position, handleTriggerGpsDetect]
   );
+
+  const handleUserExplore = useCallback(() => {
+    setFollowGps((prev) => (prev ? false : prev));
+  }, []);
+
+  const handleFixedPointClick = useCallback(() => {
+    const target = geo.position ?? customOrigin;
+    if (!target) {
+      handleOpenLocationModal(true);
+      return;
+    }
+    setFollowGps(true);
+    requestRecenter(target, 16);
+    showToast(t('fixedPointToast'));
+  }, [geo.position, customOrigin, handleOpenLocationModal, requestRecenter, showToast, t]);
 
   const handleMapClick = useCallback(
     (ev: { detail: { latLng?: { lat: number; lng: number } | null } }) => {
@@ -918,16 +986,8 @@ export default function App() {
         setLocationModalOpen(true);
         return;
       }
-
-      if (isNavigating) return;
-      if (!geo.position) {
-        geo.setManualSavedLocation(pt, 'Ubicación guardada en mapa');
-        setCustomOrigin(null);
-        setRecenterSignal((c) => c + 1);
-        showToast('Ubicación guardada permanentemente.');
-      }
     },
-    [pickingLocationOnMap, isNavigating, geo, showToast]
+    [pickingLocationOnMap]
   );
 
   const openDrawer = useCallback((tab: DrawerTab) => {
@@ -943,7 +1003,7 @@ export default function App() {
       : geo.status === 'paused'
       ? 'Pausado'
       : geo.status === 'denied'
-      ? 'Permiso bloqueado (usa ubicación fija)'
+      ? 'GPS desactivado (usa mapa o búsqueda)'
       : geo.status === 'unavailable'
       ? 'Sin señal directa'
       : 'Lista para configurar';
@@ -974,11 +1034,12 @@ export default function App() {
         )}
 
         {/* Full-Viewport Real Google Map */}
-        <div className="absolute inset-0 h-full w-full">
+        <div className="absolute inset-0 h-full w-full touch-none">
           <GoogleMap
             mapId="DEMO_MAP_ID"
             defaultCenter={FALLBACK_CENTER}
             defaultZoom={12}
+            minZoom={2}
             gestureHandling="greedy"
             disableDefaultUI={true}
             colorScheme={isDark ? 'DARK' : 'LIGHT'}
@@ -988,11 +1049,12 @@ export default function App() {
           >
             <MapCameraHelper
               gpsPosition={geo.position}
+              fallbackPosition={customOrigin}
               previewPosition={locationPreviewPoint}
               followGps={followGps && isNavigating && !locationModalOpen}
-              onUserDrag={() => setFollowGps(false)}
+              onUserExplore={handleUserExplore}
               onCenterChange={setMapCenter}
-              recenterSignal={recenterSignal}
+              recenterRequest={recenterRequest}
             />
 
             <RouteController
@@ -1038,10 +1100,32 @@ export default function App() {
               </AdvancedMarker>
             )}
 
-            {/* Live preview marker while reviewing detected / map-picked location */}
+            {/* Live draggable preview marker while reviewing detected / map-picked location */}
             {locationPreviewPoint && (
-              <AdvancedMarker position={locationPreviewPoint} zIndex={58} title="Vista previa de ubicación">
-                <div className="relative flex items-center justify-center">
+              <AdvancedMarker
+                position={locationPreviewPoint}
+                zIndex={58}
+                title="Arrastra para ajustar tu ubicación exacta"
+                draggable
+                onDragEnd={(ev) => {
+                  const pos = ev.latLng;
+                  if (!pos) return;
+                  const lat = typeof pos.lat === 'function' ? pos.lat() : Number((pos as unknown as LatLngPoint).lat);
+                  const lng = typeof pos.lng === 'function' ? pos.lng() : Number((pos as unknown as LatLngPoint).lng);
+                  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+                  const adjusted = { lat, lng };
+                  setLocationPreviewPoint(adjusted);
+                  setLocationCandidate((prev) => ({
+                    point: adjusted,
+                    address: `Coordenadas: ${lat.toFixed(6)}, ${lng.toFixed(6)}`,
+                    label: prev?.label && !prev.isApproximate ? prev.label : 'Mi ubicación exacta',
+                    source: 'manual',
+                    accuracyMeters: null,
+                    isApproximate: false,
+                  }));
+                }}
+              >
+                <div className="relative flex items-center justify-center cursor-grab active:cursor-grabbing">
                   <div className="w-12 h-12 rounded-full bg-emerald-500/25 border-2 border-emerald-400 animate-ping" />
                   <div className="absolute w-9 h-9 rounded-full bg-emerald-600 border-2 border-white shadow-xl flex items-center justify-center text-white">
                     <Crosshair className="w-4.5 h-4.5" />
@@ -1118,18 +1202,30 @@ export default function App() {
 
         {/* TOP BAR (Floating Liquid Glass Chrome) */}
         <div
-          className={`fixed left-3 right-3 sm:left-4 sm:right-4 z-30 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-2.5 pointer-events-none ${
+          className={`fixed left-3 right-3 sm:left-4 sm:right-4 z-30 flex flex-col xl:flex-row xl:items-start xl:justify-between gap-2.5 pointer-events-none ${
             quotaExceeded ? 'top-12' : 'top-3 sm:top-4'
           }`}
         >
           {/* Left Zone: Brand + Search (or ManeuverBanner when navigating) */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full lg:max-w-[600px] pointer-events-auto">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full xl:max-w-[560px] 2xl:max-w-[660px] pointer-events-auto">
             {!isNavigating ? (
               <>
                 <div className="liquid-glass glass-sheen h-12 px-3.5 rounded-2xl flex items-center justify-between gap-3 shrink-0">
                   <AuraLogo size={30} />
-                  {/* Mobile quick icons inside top bar to keep sticky height compact */}
-                  <div className="flex lg:hidden items-center gap-1.5">
+                  {/* Mobile & tablet quick icons inside top bar to keep sticky height compact */}
+                  <div className="flex xl:hidden items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenLocationModal(true)}
+                      aria-label="Agregar ubicación GPS"
+                      className={`min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center ${
+                        geo.position
+                          ? 'bg-sky-500/16 text-sky-700 dark:text-sky-300'
+                          : 'bg-sky-600 text-white shadow-sm'
+                      }`}
+                    >
+                      <Crosshair className="w-4 h-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setLanguageModalOpen(true)}
@@ -1188,6 +1284,21 @@ export default function App() {
                     }}
                   />
                 </div>
+                {/* Always-visible full-text location button on mobile & tablet */}
+                <div className="flex xl:hidden items-center gap-2 pointer-events-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenLocationModal(true)}
+                    className={`btn-3d h-10 px-3.5 rounded-2xl flex items-center gap-2 text-xs font-bold whitespace-nowrap shadow-md ${
+                      geo.position
+                        ? 'btn-3d-glass text-sky-700 dark:text-sky-300'
+                        : 'btn-3d-primary text-white'
+                    }`}
+                  >
+                    <Crosshair className="w-4 h-4 shrink-0" />
+                    <span>{geo.position ? 'Cambiar / Mi ubicación' : 'Agregar ubicación'}</span>
+                  </button>
+                </div>
               </>
             ) : (
               <ManeuverBanner
@@ -1201,8 +1312,21 @@ export default function App() {
             )}
           </div>
 
-          {/* Right Zone (Desktop): Language, Privacy Shield, Copilot AI, Account */}
-          <div className="hidden lg:flex items-center gap-2 pointer-events-auto shrink-0">
+          {/* Right Zone (Large tablets & Desktop): Location, Language, Privacy Shield, Copilot AI, Account */}
+          <div className="hidden xl:flex items-center gap-2 pointer-events-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenLocationModal(true)}
+              className={`btn-3d h-11 px-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold whitespace-nowrap ${
+                geo.position
+                  ? 'btn-3d-glass text-sky-700 dark:text-sky-300'
+                  : 'btn-3d-primary text-white'
+              }`}
+            >
+              <Crosshair className="w-4 h-4" />
+              <span>{geo.position ? 'Mi ubicación' : 'Agregar ubicación'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setLanguageModalOpen(true)}
@@ -1263,11 +1387,11 @@ export default function App() {
           </div>
         </div>
 
-        {/* One-time Location Setup Prompt (never loops "Reintentar" once saved) */}
+        {/* Location Setup Prompt (always shown when no real location is saved yet, just like before) */}
         <LocationSetupPrompt
           visible={
             !geo.position &&
-            geo.needsOneTimeSetup &&
+            !locationPromptHiddenSession &&
             !destination &&
             !isNavigating &&
             !locationModalOpen &&
@@ -1279,10 +1403,14 @@ export default function App() {
           onSaveManualLocation={(pt, label) => {
             geo.setManualSavedLocation(pt, label);
             setCustomOrigin(null);
-            setRecenterSignal((c) => c + 1);
+            setLocationPromptHiddenSession(false);
+            requestRecenter(pt, 16);
             showToast(`Ubicación guardada: ${label}.`);
           }}
-          onDismiss={() => geo.dismissOneTimeSetup()}
+          onDismiss={() => {
+            setLocationPromptHiddenSession(true);
+            geo.dismissOneTimeSetup();
+          }}
         />
 
         {/* Floating Banner while Picking Location on Map */}
@@ -1406,7 +1534,7 @@ export default function App() {
 
         {/* Left Route Planning Panel (when destination selected & not navigating) */}
         {destination && !isNavigating && (
-          <div className="fixed left-3 right-3 sm:right-auto sm:left-4 sm:w-[372px] bottom-[96px] sm:bottom-auto sm:top-[80px] z-30 pointer-events-auto sheet-enter">
+          <div className="fixed left-3 right-3 sm:right-auto sm:left-4 sm:w-[372px] xl:w-[410px] 2xl:w-[440px] bottom-[96px] sm:bottom-auto sm:top-[82px] z-30 pointer-events-auto sheet-enter">
             <div className="liquid-glass-strong glass-sheen rounded-3xl p-4 space-y-3.5 max-h-[60vh] overflow-y-auto glass-scroll">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -1616,7 +1744,7 @@ export default function App() {
         )}
 
         {/* Right Edge Vertical Liquid Glass Controls */}
-        <div className="fixed right-3 sm:right-4 top-1/2 -translate-y-1/2 z-30 flex flex-col gap-2 pointer-events-auto">
+        <div className="fixed right-3 sm:right-4 top-1/2 -translate-y-1/2 z-30 flex flex-col gap-1.5 sm:gap-2 max-h-[calc(100dvh-230px)] overflow-y-auto glass-scroll py-1 pointer-events-auto">
           <button
             type="button"
             onClick={() => handleOpenLocationModal(true)}
@@ -1769,15 +1897,40 @@ export default function App() {
             </div>
           )}
 
-          {/* Bottom-right: Prominent 3D Report Button */}
-          <button
-            type="button"
-            onClick={() => setReportSheetOpen(true)}
-            className="btn-3d btn-3d-amber h-[58px] px-5 rounded-3xl flex items-center gap-2 text-sm font-bold pointer-events-auto shrink-0 shadow-2xl"
-          >
-            <Plus className="w-5 h-5" strokeWidth={2.8} />
-            <span>{t('report')}</span>
-          </button>
+          {/* Bottom-right: Punto fijo square (recenter on car) + Prominent 3D Report Button */}
+          <div className="flex flex-col items-end gap-2 pointer-events-auto shrink-0">
+            <button
+              type="button"
+              onClick={handleFixedPointClick}
+              title={followGps ? t('fixedPointLocked') : t('fixedPointFree')}
+              aria-label={t('fixedPoint')}
+              aria-pressed={followGps}
+              className={`btn-3d w-[74px] h-[74px] sm:w-[78px] sm:h-[78px] xl:w-[84px] xl:h-[84px] rounded-2xl flex flex-col items-center justify-center gap-1 px-1.5 shadow-2xl transition-all ${
+                followGps
+                  ? 'btn-3d-primary ring-2 ring-white/40'
+                  : 'btn-3d-glass ring-2 ring-sky-500/75 text-sky-700 dark:text-sky-300'
+              }`}
+            >
+              <div className="relative flex items-center justify-center">
+                <LocateFixed className="w-6 h-6" strokeWidth={2.4} />
+                {followGps && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-300 ring-2 ring-sky-600" />
+                )}
+              </div>
+              <span className="text-[10px] font-bold leading-tight text-center tracking-tight">
+                {t('fixedPoint')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setReportSheetOpen(true)}
+              className="btn-3d btn-3d-amber h-[58px] px-5 rounded-3xl flex items-center gap-2 text-sm font-bold shrink-0 shadow-2xl"
+            >
+              <Plus className="w-5 h-5" strokeWidth={2.8} />
+              <span>{t('report')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Toast Feedback */}
@@ -1975,7 +2128,7 @@ export default function App() {
             setLocationCandidate(null);
             setLocationPreviewPoint(null);
             setFollowGps(true);
-            setRecenterSignal((c) => c + 1);
+            requestRecenter(cand.point, 16);
             showToast(`Ubicación guardada: ${cand.label}.`);
           }}
           onClearSaved={() => {

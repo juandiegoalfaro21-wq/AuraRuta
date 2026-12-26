@@ -57,7 +57,7 @@ export function LanguageModal({ open, onClose, onSelected }: LanguageModalProps)
       onClick={onClose}
     >
       <div
-        className="liquid-glass-strong glass-sheen w-full max-w-lg rounded-3xl overflow-hidden sheet-enter flex flex-col max-h-[88vh]"
+        className="liquid-glass-strong glass-sheen w-full max-w-lg xl:max-w-2xl rounded-3xl overflow-hidden sheet-enter flex flex-col max-h-[88dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

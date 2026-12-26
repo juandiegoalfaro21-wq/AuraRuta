@@ -185,7 +185,7 @@ export function DrawerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2.5 sm:p-5 bg-slate-950/38 backdrop-blur-sm">
-      <div className="liquid-glass-strong glass-sheen w-full max-w-xl rounded-3xl overflow-hidden sheet-enter flex flex-col max-h-[90vh]">
+      <div className="liquid-glass-strong glass-sheen w-full max-w-xl xl:max-w-2xl rounded-3xl overflow-hidden sheet-enter flex flex-col max-h-[88dvh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-900/8 dark:border-white/10">
           <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white leading-tight">
@@ -810,7 +810,7 @@ export function DrawerModal({
 
               {/* Version badge */}
               <div className="text-center text-[11px] font-mono-num text-slate-400 dark:text-slate-500 pt-1">
-                AuraRuta v3.1.0
+                AuraRuta v4.5.5
               </div>
 
               {/* Account section */}

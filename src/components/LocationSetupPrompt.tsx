@@ -61,7 +61,7 @@ export function LocationSetupPrompt({
   if (!visible) return null;
 
   return (
-    <div className="fixed left-3 right-3 sm:left-4 sm:right-auto sm:w-[372px] top-[116px] sm:top-[78px] z-[35] pointer-events-auto sheet-enter">
+    <div className="fixed left-3 right-3 sm:left-4 sm:right-auto sm:w-[372px] xl:w-[400px] top-[168px] sm:top-[128px] xl:top-[82px] z-[35] pointer-events-auto sheet-enter">
       <div className="liquid-glass-strong glass-sheen rounded-3xl p-4 space-y-3 border border-sky-400/35 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -152,7 +152,7 @@ export function LocationSetupPrompt({
             )}
           </div>
           <p className="text-[10px] text-slate-500 dark:text-slate-400">
-            También puedes tocar cualquier punto en el mapa para fijar y guardar tu salida.
+            También puedes tocar «Usar y guardar mi GPS real» para elegir un punto exacto en el mapa o pegar un enlace.
           </p>
         </div>
       </div>
