@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { ApkAuthRelay } from './components/ApkAuthRelay.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LanguageProvider } from './lib/i18nContext.tsx';
 import App from './App.tsx';
@@ -18,10 +19,14 @@ console.error = (...args: unknown[]) => {
   }
 };
 
+const isApkAuthRelay =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('apk_auth') === '1';
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <LanguageProvider>
-      <App />
+      {isApkAuthRelay ? <ApkAuthRelay /> : <App />}
     </LanguageProvider>
   </ErrorBoundary>
 );

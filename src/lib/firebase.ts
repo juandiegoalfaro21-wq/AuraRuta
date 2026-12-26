@@ -5,6 +5,7 @@ import {
   GoogleAuthProvider,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -27,8 +28,41 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const OFFICIAL_WEB_APP_URL =
   'https://ais-pre-bobl5oaxqdvdt4tac4igza-953952445980.us-east1.run.app';
 
+interface NativeAuthBridge {
+  openGoogleSignIn?: (authUrl: string) => void;
+  consumePendingGoogleIdToken?: () => string;
+}
+
+export function getNativeAuthBridge(): NativeAuthBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { AuraRutaNative?: NativeAuthBridge }).AuraRutaNative;
+}
+
+export function hasNativeGoogleSignInBridge(): boolean {
+  return typeof getNativeAuthBridge()?.openGoogleSignIn === 'function';
+}
+
+export function startNativeApkGoogleSignIn(): boolean {
+  const bridge = getNativeAuthBridge();
+  if (!bridge?.openGoogleSignIn) return false;
+  bridge.openGoogleSignIn(`${OFFICIAL_WEB_APP_URL}/?apk_auth=1`);
+  return true;
+}
+
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function signInWithGoogleForApkRelay(): Promise<{ user: User; idToken: string | null }> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  return { user: result.user, idToken: credential?.idToken ?? null };
+}
+
+export async function signInWithGoogleIdToken(idToken: string): Promise<User> {
+  const credential = GoogleAuthProvider.credential(idToken);
+  const result = await signInWithCredential(auth, credential);
   return result.user;
 }
 

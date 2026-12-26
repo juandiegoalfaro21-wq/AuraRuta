@@ -47,7 +47,14 @@ import { ProfileModal } from './components/ProfileModal';
 import { useFirestoreData } from './hooks/useFirestoreData';
 import { isEmbeddedFrame, useGeolocation } from './hooks/useGeolocation';
 import { useUserProfile } from './hooks/useUserProfile';
-import { signInWithGoogle, signOutUser } from './lib/firebase';
+import {
+  getNativeAuthBridge,
+  hasNativeGoogleSignInBridge,
+  signInWithGoogle,
+  signInWithGoogleIdToken,
+  signOutUser,
+  startNativeApkGoogleSignIn,
+} from './lib/firebase';
 import {
   countReportsAlongRoute,
   formatRouteSwitchSpeech,
@@ -367,6 +374,41 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
+  // Receive real Google ID token returned by Chrome into the Android APK via auraruta://auth
+  useEffect(() => {
+    let active = true;
+    const consumeToken = async (rawToken: string | undefined | null) => {
+      if (!rawToken || !rawToken.trim()) return;
+      try {
+        await signInWithGoogleIdToken(rawToken.trim());
+        if (!active) return;
+        setStartupGatePassed(true);
+        showToast('Sesión iniciada con Google.');
+      } catch {
+        if (!active) return;
+        showToast('No se pudo validar la cuenta de Google. Intenta de nuevo.');
+      }
+    };
+
+    const pending = getNativeAuthBridge()?.consumePendingGoogleIdToken?.();
+    if (pending) {
+      void consumeToken(pending);
+    }
+
+    const onTokenEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ idToken?: string }>).detail;
+      if (detail?.idToken) {
+        void consumeToken(detail.idToken);
+      }
+    };
+
+    window.addEventListener('auraruta-google-token', onTokenEvent);
+    return () => {
+      active = false;
+      window.removeEventListener('auraruta-google-token', onTokenEvent);
+    };
+  }, [showToast]);
+
   const handleToggleLocationPrivacy = useCallback(
     async (next: boolean) => {
       setLocationPrivacy(next);
@@ -562,6 +604,11 @@ export default function App() {
   }, [originPoint, followGps, mapCenter]);
 
   const handleSignIn = useCallback(async () => {
+    if (hasNativeGoogleSignInBridge()) {
+      startNativeApkGoogleSignIn();
+      showToast('Abriendo Google en tu navegador para iniciar sesión...');
+      return;
+    }
     await signInWithGoogle();
     try {
       window.sessionStorage.removeItem('auraruta_guest_mode');

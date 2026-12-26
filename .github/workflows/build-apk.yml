@@ -182,11 +182,30 @@ jobs:
                   if 'MainActivity' in act_name:
                       act.set(f'{{{ANDROID_NS}}}screenOrientation', 'unspecified')
                       act.set(f'{{{ANDROID_NS}}}resizeableActivity', 'true')
+                      act.set(f'{{{ANDROID_NS}}}launchMode', 'singleTask')
                       act.set(f'{{{ANDROID_NS}}}windowSoftInputMode', 'adjustResize')
                       act.set(
                           f'{{{ANDROID_NS}}}configChanges',
                           'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density',
                       )
+                      # Deep-link callback for real external-browser Google Sign-In (auraruta://auth)
+                      has_auth_filter = False
+                      for filt in act.findall('intent-filter'):
+                          for data_el in filt.findall('data'):
+                              if (
+                                  data_el.attrib.get(f'{{{ANDROID_NS}}}scheme') == 'auraruta'
+                                  and data_el.attrib.get(f'{{{ANDROID_NS}}}host') == 'auth'
+                              ):
+                                  has_auth_filter = True
+                      if not has_auth_filter:
+                          auth_filter = ET.SubElement(act, 'intent-filter')
+                          ET.SubElement(auth_filter, 'action', {name_attr: 'android.intent.action.VIEW'})
+                          ET.SubElement(auth_filter, 'category', {name_attr: 'android.intent.category.DEFAULT'})
+                          ET.SubElement(auth_filter, 'category', {name_attr: 'android.intent.category.BROWSABLE'})
+                          ET.SubElement(auth_filter, 'data', {
+                              f'{{{ANDROID_NS}}}scheme': 'auraruta',
+                              f'{{{ANDROID_NS}}}host': 'auth',
+                          })
 
           tree.write(manifest_path, encoding='utf-8', xml_declaration=True)
           print('AndroidManifest.xml actualizado correctamente para todos los dispositivos Android modernos.')
@@ -241,10 +260,12 @@ jobs:
               private volatile boolean ttsReady = false;
               private volatile String currentLangTag = "es-MX";
               private volatile boolean permissionRequestedOnce = false;
+              private volatile String pendingGoogleIdToken = "";
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  handleAuthIntent(getIntent());
                   setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -277,6 +298,49 @@ jobs:
                   }
 
                   requestRuntimePermissionsIfNeeded();
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  handleAuthIntent(intent);
+              }
+
+              private void handleAuthIntent(Intent intent) {
+                  if (intent == null) return;
+                  try {
+                      Uri data = intent.getData();
+                      if (data == null) return;
+                      if (!"auraruta".equalsIgnoreCase(data.getScheme())) return;
+                      if (!"auth".equalsIgnoreCase(data.getHost())) return;
+                      String token = data.getQueryParameter("id_token");
+                      if (token == null || token.isEmpty()) {
+                          String frag = data.getFragment();
+                          if (frag != null && !frag.isEmpty()) {
+                              for (String part : frag.split("&")) {
+                                  if (part.startsWith("id_token=")) {
+                                      token = Uri.decode(part.substring("id_token=".length()));
+                                      break;
+                                  }
+                              }
+                          }
+                      }
+                      if (token == null || !token.matches("^[A-Za-z0-9\\-_\\.]+$")) return;
+                      pendingGoogleIdToken = token;
+                      final String safeToken = token;
+                      runOnUiThread(() -> {
+                          try {
+                              if (getBridge() != null && getBridge().getWebView() != null) {
+                                  String js = "window.dispatchEvent(new CustomEvent('auraruta-google-token',{detail:{idToken:'"
+                                      + safeToken + "'}}));";
+                                  getBridge().getWebView().evaluateJavascript(js, null);
+                              }
+                          } catch (Throwable ignored) {
+                          }
+                      });
+                  } catch (Throwable ignored) {
+                  }
               }
 
               private boolean hasAnyLocationPermission() {
@@ -590,6 +654,26 @@ jobs:
                       } catch (Throwable ignored) {
                           return "";
                       }
+                  }
+
+                  @JavascriptInterface
+                  public void openGoogleSignIn(final String authUrl) {
+                      runOnUiThread(() -> {
+                          try {
+                              if (authUrl == null || !authUrl.startsWith("https://")) return;
+                              Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl));
+                              intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              startActivity(intent);
+                          } catch (Throwable ignored) {
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public String consumePendingGoogleIdToken() {
+                      String tok = pendingGoogleIdToken;
+                      pendingGoogleIdToken = "";
+                      return tok != null ? tok : "";
                   }
               }
           }
