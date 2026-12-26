@@ -211,18 +211,18 @@ jobs:
           print('AndroidManifest.xml actualizado correctamente para todos los dispositivos Android modernos.')
           PYEOF
 
-          # Configurar versión oficial v4.6.0 en Android Gradle
+          # Configurar versión oficial v4.6.1 en Android Gradle
           GRADLE_FILE="/tmp/cap-app/android/app/build.gradle"
           python3 - "$GRADLE_FILE" <<'PYEOF'
           import re, sys
           path = sys.argv[1]
           with open(path, 'r', encoding='utf-8') as f:
               txt = f.read()
-          txt = re.sub(r'versionCode\s+\d+', 'versionCode 40600', txt)
-          txt = re.sub(r'versionName\s+"[^"]*"', 'versionName "4.6.0"', txt)
+          txt = re.sub(r'versionCode\s+\d+', 'versionCode 40601', txt)
+          txt = re.sub(r'versionName\s+"[^"]*"', 'versionName "4.6.1"', txt)
           with open(path, 'w', encoding='utf-8') as f:
               f.write(txt)
-          print('Versión Android actualizada a v4.6.0 (versionCode 40600).')
+          print('Versión Android actualizada a v4.6.1 (versionCode 40601).')
           PYEOF
 
           # Inyectar puente nativo Android TextToSpeech (window.AuraRutaTTS) multi-idioma dentro del APK
@@ -746,25 +746,25 @@ jobs:
       - name: Subir APK como Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AuraRuta-APK-v4.6.0
+          name: AuraRuta-APK-v4.6.1
           path: AuraRuta.apk
           retention-days: 90
 
       - name: Publicar APK en GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.6.0
-          name: AuraRuta Android v4.6.0
+          tag_name: v4.6.1
+          name: AuraRuta Android v4.6.1
           body: |
-            Instalador APK **AuraRuta v4.6.0** compilado automáticamente para Android.
+            Instalador APK **AuraRuta v4.6.1** compilado automáticamente para Android.
 
-            **Novedades v4.6.0:**
-            - **Nueva imagen e ícono oficial de AuraRuta:** diseño 3D luminoso renovado para la app, el lanzador y la barra superior.
-            - **Cuadro inteligente «Volver al carro» (Punto fijo):** al alejar o mover el mapa para ver toda la zona o revisar hasta dónde llega la ruta, aparece un cuadro destacado; al tocarlo regresas al instante al punto donde vas manejando.
-            - **Mejor experiencia en tablets y pantallas grandes:** distribución espaciosa y movimiento/zoom táctil más suave en el mapa.
-            - **Exploración libre del mapa:** al alejar o mover el mapa para verlo completo en grande, ya no se regresa solo al punto del carro.
-            - Selector global **Cambiar idioma** con **123 idiomas del mundo**: traduce toda la interfaz, los mapas e indicaciones de Google Maps, el micrófono y la voz hablada de Sofía (con soporte RTL).
-            - Puente nativo Android para permisos de ubicación y voz `TextToSpeech` multi-idioma.
+            **Novedades v4.6.1:**
+            - **Inicio de sesión real con Google en APK:** abre Chrome del teléfono para elegir o agregar tu cuenta de Google sin errores de WebView y regresa automáticamente al APK.
+            - **Inicio de sesión y registro con correo y contraseña:** opción adicional para entrar, crear cuenta nueva o recuperar contraseña.
+            - **Pantalla de cuenta al iniciar:** siempre pregunta cuenta o invitado al abrir la aplicación.
+            - **Perfiles Público/Privado + Privacidad de ubicación:** bloquea que otros vean tus lugares visitados, origen o nombre en reportes incluso si tu perfil es Público.
+            - **Versión y creador en Configuración:** muestra **AuraRuta v4.6.1** y **Creada por Juan Diego Alfaro**.
+            - **Cuadro inteligente «Volver al carro»**, nueva imagen 3D oficial, soporte para pantallas grandes/tablets y **123 idiomas**.
 
             Descarga **AuraRuta.apk**, ábrelo en tu teléfono y acepta permitir instalación de apps desconocidas si Android lo solicita.
           files: AuraRuta.apk

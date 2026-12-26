@@ -83,7 +83,7 @@ export function ApkAuthRelay() {
         )}
 
         <p className="text-[11px] text-slate-400 leading-snug">
-          AuraRuta v4.6.0 · Creada por Juan Diego Alfaro
+          AuraRuta v4.6.1 · Creada por Juan Diego Alfaro
         </p>
       </div>
     </div>

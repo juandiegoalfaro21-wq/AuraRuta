@@ -815,7 +815,7 @@ export function DrawerModal({
               {/* About / Version & Creator card */}
               <div className="rounded-2xl p-4 bg-white/55 dark:bg-white/6 border border-slate-900/8 dark:border-white/10 space-y-1.5 text-center">
                 <div className="text-sm font-display font-bold text-slate-900 dark:text-white">
-                  AuraRuta <span className="font-mono-num text-sky-600 dark:text-sky-400">v4.6.0</span>
+                  AuraRuta <span className="font-mono-num text-sky-600 dark:text-sky-400">v4.6.1</span>
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-300">
                   Creada por <strong className="text-slate-900 dark:text-white">Juan Diego Alfaro</strong>
